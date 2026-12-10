@@ -126,7 +126,7 @@ NodeAttributes::Ptr merge2dPlaceAttributes(const SceneGraph& graph,
                                    from_attrs->mesh_connections.begin(),
                                    from_attrs->mesh_connections.end());
     attrs->min_mesh_index = std::min(attrs->min_mesh_index, from_attrs->min_mesh_index);
-    attrs->max_mesh_index = std::min(attrs->max_mesh_index, from_attrs->max_mesh_index);
+    attrs->max_mesh_index = std::max(attrs->max_mesh_index, from_attrs->max_mesh_index);
     attrs->has_active_mesh_indices |= from_attrs->has_active_mesh_indices;
   }
 
