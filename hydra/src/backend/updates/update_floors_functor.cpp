@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <tuple>
@@ -110,6 +111,43 @@ bool contains(const Polygon& polygon, const Eigen::Vector2d& p) {
     }
   }
   return inside;
+}
+
+// distance from p to the polygon (0 inside)
+double distanceTo(const Polygon& polygon, const Eigen::Vector2d& p) {
+  if (polygon.empty()) {
+    return std::numeric_limits<double>::infinity();
+  }
+
+  if (contains(polygon, p)) {
+    return 0.0;
+  }
+
+  double best = std::numeric_limits<double>::infinity();
+  for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const Eigen::Vector2d ab = polygon[i] - polygon[j];
+    const double len2 = ab.squaredNorm();
+    const double t = len2 > 0.0 ? std::clamp((p - polygon[j]).dot(ab) / len2, 0.0, 1.0) : 0.0;
+    best = std::min(best, (p - (polygon[j] + t * ab)).norm());
+  }
+  return best;
+}
+
+// whether a free-space place has an obstacle point beneath it at height z (its floor)
+bool hasSupportAt(const PlaceNodeAttributes& attrs, double z, double tolerance) {
+  const Eigen::Vector3d& pos = attrs.position;
+  const double radius = std::max(attrs.distance, 0.3) + 0.1;
+  for (const auto& info : attrs.voxblox_mesh_connections) {
+    const Eigen::Vector3d parent(info.voxel_pos[0], info.voxel_pos[1], info.voxel_pos[2]);
+    if (!parent.allFinite() || (parent - pos).head<2>().norm() > radius) {
+      continue;
+    }
+
+    if (std::abs(parent.z() - z) <= tolerance) {
+      return true;
+    }
+  }
+  return false;
 }
 
 Eigen::Vector2d centroid(const Polygon& polygon) {
@@ -260,6 +298,10 @@ void declare_config(UpdateFloorsFunctor::Config& config) {
   field(config.confirm_spins, "confirm_spins");
   field(config.max_missed_spins, "max_missed_spins");
   field(config.assignment_tolerance_m, "assignment_tolerance_m", "m");
+  field(config.support_based_assignment, "support_based_assignment");
+  field(config.landing_distance_m, "landing_distance_m", "m");
+  field(config.slab_margin_m, "slab_margin_m", "m");
+  field(config.void_search_radius_m, "void_search_radius_m", "m");
   field(config.connector_buffer_m, "connector_buffer_m", "m");
   field(config.connector_match_distance_m, "connector_match_distance_m", "m");
   field(config.connector_support_margin_m, "connector_support_margin_m", "m");
@@ -1211,6 +1253,46 @@ void UpdateFloorsFunctor::writeGraph(SceneGraph& graph,
   }
 
   // assign nodes to a floor or a connector
+  std::vector<const Level*> confirmed;  // by height
+  for (const auto& level : levels_) {
+    if (level.confirmed) {
+      confirmed.push_back(&level);
+    }
+  }
+  std::sort(confirmed.begin(), confirmed.end(), [](const Level* a, const Level* b) {
+    return a->z < b->z;
+  });
+
+  // walkable surface points (mesh places, traversability): evidence of floor beneath
+  // free-space places over a connector's footprint
+  std::vector<Eigen::Vector3d> surface_points;
+  for (const auto& [layer_name, offset] : config.assigned_layers) {
+    const auto layer = graph.findLayer(layer_name);
+    if (!layer || layer_name == config.places_layer) {
+      continue;
+    }
+
+    for (const auto& node : layer->nodes()) {
+      surface_points.push_back(node.attributes().position - Eigen::Vector3d(0, 0, offset));
+    }
+  }
+
+  // is there floor at height z within the void search radius of xy?
+  const auto floor_beneath = [&](const Eigen::Vector3d& pos,
+                                 const PlaceNodeAttributes* place,
+                                 double z) {
+    if (surface_points.empty()) {
+      return place && hasSupportAt(*place, z, config.assignment_tolerance_m);
+    }
+    for (const auto& p : surface_points) {
+      if (std::abs(p.z() - z) <= config.assignment_tolerance_m &&
+          (p - pos).head<2>().norm() <= config.void_search_radius_m) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   std::map<NodeId, NodeId> node_floor;
   std::map<NodeId, NodeId> node_connector;
   for (const auto& [layer_name, offset] : config.assigned_layers) {
@@ -1234,21 +1316,59 @@ void UpdateFloorsFunctor::writeGraph(SceneGraph& graph,
         connector_z = place ? pos.z() - place->distance : pos.z();
       }
 
-      std::optional<NodeId> floor;
-      for (const auto& level : levels_) {
-        if (level.confirmed && level.z - config.assignment_tolerance_m <= floor_z) {
-          floor = level.node_id;
+      // connector: between its floors, inside its footprint; with support-based
+      // assignment, surface nodes near the footprint count too (landings, end steps)
+      const bool surface = !is_places;
+      const double surface_z = pos.z() - offset;
+      std::optional<NodeId> connector;
+      bool in_footprint = false;
+      for (const auto& candidate : connectors_) {
+        const auto& c = candidate.attrs;
+        const bool inside = contains(candidate.footprint, pos.head<2>());
+        in_footprint |= inside;
+        const bool near = config.support_based_assignment && surface &&
+                          distanceTo(candidate.footprint, pos.head<2>()) <=
+                              config.landing_distance_m;
+        if (connector_z > c.z_bottom + config.connector_support_margin_m &&
+            connector_z < c.z_top - config.connector_support_margin_m && (inside || near)) {
+          connector = candidate.node_id;
+          break;
         }
       }
 
-      std::optional<NodeId> connector;
-      for (const auto& candidate : connectors_) {
-        const auto& c = candidate.attrs;
-        if (connector_z > c.z_bottom + config.connector_support_margin_m &&
-            connector_z < c.z_top - config.connector_support_margin_m &&
-            contains(candidate.footprint, pos.head<2>())) {
-          connector = candidate.node_id;
-          break;
+      // highest confirmed floor at or below the node (the original rule)
+      int below = -1;
+      for (size_t i = 0; i < confirmed.size(); ++i) {
+        if (confirmed[i]->z - config.assignment_tolerance_m <= floor_z) {
+          below = static_cast<int>(i);
+        }
+      }
+
+      std::optional<NodeId> floor;
+      if (!config.support_based_assignment) {
+        if (below >= 0) {
+          floor = confirmed[below]->node_id;
+        }
+      } else if (surface) {
+        // a walkable surface is on a floor only at the floor's height (not table
+        // tops, shelves or landings)
+        for (const auto* level : confirmed) {
+          if (std::abs(surface_z - level->z) <= config.assignment_tolerance_m) {
+            floor = level->node_id;
+          }
+        }
+      } else if (below >= 0) {
+        // free space belongs to the storey between a floor and the next one's slab;
+        // over a connector's footprint it needs the floor itself beneath it, or it
+        // hangs over the stairwell
+        const auto* level = confirmed[below];
+        const bool under_slab = static_cast<size_t>(below) + 1 >= confirmed.size() ||
+                                pos.z() < confirmed[below + 1]->z - config.slab_margin_m;
+        const auto place = node.tryAttributes<PlaceNodeAttributes>();
+        const bool over_void =
+            !connector && in_footprint && !floor_beneath(pos, place, level->z);
+        if (under_slab && !over_void) {
+          floor = level->node_id;
         }
       }
 

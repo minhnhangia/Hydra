@@ -93,6 +93,24 @@ void spin(const UpdateFloorsFunctor& functor, SharedDsgInfo& dsg, size_t times =
   }
 }
 
+
+SharedDsgInfo::Ptr makeDsgWithMeshPlaces() {
+  return SharedDsgInfo::Ptr(new SharedDsgInfo({{{DsgLayers::AGENTS, 2},
+                                                {DsgLayers::OBJECTS, 2},
+                                                {DsgLayers::PLACES, 3},
+                                                {DsgLayers::MESH_PLACES, {3, 1}},
+                                                {DsgLayers::ROOMS, 4},
+                                                {DsgLayers::CONNECTORS, {4, 1}},
+                                                {DsgLayers::FLOORS, 5},
+                                                {DsgLayers::BUILDINGS, 6}}}));
+}
+
+void addSurface(SceneGraph& graph, NodeId id, const Eigen::Vector3d& pos) {
+  auto attrs = std::make_unique<Place2dNodeAttributes>();
+  attrs->position = pos;
+  graph.emplaceNode(DsgLayers::MESH_PLACES, id, std::move(attrs));
+}
+
 }  // namespace
 
 TEST(UpdateFloorsFunctor, SingleFloor) {
@@ -314,6 +332,66 @@ TEST(UpdateFloorsFunctor, BodyHeightIsRemoved) {
   ASSERT_TRUE(dsg->graph->hasNode("F0"_id));
   const auto& attrs = dsg->graph->getNode("F0"_id).attributes<FloorNodeAttributes>();
   EXPECT_NEAR(attrs.floor_z, 0.0, 0.05);
+}
+
+
+TEST(UpdateFloorsFunctor, SurfaceNodesNeedTheirFloorsHeight) {
+  auto dsg = makeDsgWithMeshPlaces();
+  auto& graph = *dsg->graph;
+  addStairsScene(graph);
+  addSurface(graph, "s0"_id, {4.0, 0.0, 0.02});    // floor
+  addSurface(graph, "s1"_id, {4.0, 2.0, 0.75});    // table top
+  addSurface(graph, "s2"_id, {11.5, 1.5, 1.65});   // landing, outside the footprint
+  addSurface(graph, "s3"_id, {20.0, 0.0, 3.31});   // upper floor
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_EQ(graph.getLayer(DsgLayers::CONNECTORS).numNodes(), 1u);
+
+  EXPECT_EQ(metadataId(graph, "s0"_id, "floor_id"), "F0"_id);
+  EXPECT_FALSE(metadataId(graph, "s1"_id, "floor_id"));
+  EXPECT_FALSE(metadataId(graph, "s1"_id, "connector_id"));
+  EXPECT_FALSE(metadataId(graph, "s2"_id, "floor_id"));
+  EXPECT_EQ(metadataId(graph, "s2"_id, "connector_id"), "X0"_id);
+  EXPECT_EQ(metadataId(graph, "s3"_id, "floor_id"), "F1"_id);
+}
+
+TEST(UpdateFloorsFunctor, OriginalAssignmentTagsAnythingAboveAFloor) {
+  auto dsg = makeDsgWithMeshPlaces();
+  auto& graph = *dsg->graph;
+  addStairsScene(graph);
+  addSurface(graph, "s1"_id, {4.0, 2.0, 0.75});
+  addSurface(graph, "s2"_id, {11.5, 1.5, 1.65});
+
+  auto config = testConfig();
+  config.support_based_assignment = false;
+  UpdateFloorsFunctor functor(config);
+  spin(functor, *dsg);
+
+  EXPECT_EQ(metadataId(graph, "s1"_id, "floor_id"), "F0"_id);
+  EXPECT_EQ(metadataId(graph, "s2"_id, "floor_id"), "F0"_id);
+  EXPECT_FALSE(metadataId(graph, "s2"_id, "connector_id"));
+}
+
+TEST(UpdateFloorsFunctor, PlacesStayBelowTheNextSlabAndOffTheVoid) {
+  auto dsg = test::makeSharedDsg();
+  auto& graph = *dsg->graph;
+  addStairsScene(graph);
+  addPlace(graph, "p0"_id, {4.0, 0.0, 1.3}, 1.3, 0.0);   // room on the lower floor
+  addPlace(graph, "p1"_id, {20.0, 0.0, 3.1}, 2.0, 0.0);  // through a missed slab
+  // at the upper floor's height above the lower flight: the stairwell opening
+  addPlace(graph, "p2"_id, {9.0, 0.0, 4.0}, 0.6);        // nothing at the floor beneath
+  addPlace(graph, "p3"_id, {9.0, 0.3, 4.0}, 0.6, 3.3);   // the upper floor beneath
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_EQ(graph.getLayer(DsgLayers::FLOORS).numNodes(), 2u);
+
+  EXPECT_EQ(metadataId(graph, "p0"_id, "floor_id"), "F0"_id);
+  EXPECT_FALSE(metadataId(graph, "p1"_id, "floor_id"));
+  EXPECT_FALSE(metadataId(graph, "p2"_id, "floor_id"));
+  EXPECT_FALSE(metadataId(graph, "p2"_id, "connector_id"));
+  EXPECT_EQ(metadataId(graph, "p3"_id, "floor_id"), "F1"_id);
 }
 
 }  // namespace hydra

@@ -78,6 +78,22 @@ struct UpdateFloorsFunctor : public UpdateFunctor {
     size_t max_missed_spins = 50;
     //! Tolerance below a floor when assigning nodes to it [m]
     double assignment_tolerance_m = 0.2;
+    //! Assign floors by measured support: a surface node (mesh places, traversability)
+    //! belongs to a floor only within assignment_tolerance_m of its height; a free-space
+    //! place only if it lies below the next floor's slab and, inside a connector's
+    //! footprint, only with an obstacle point at the floor's height beneath it (else it
+    //! hangs over the stairwell). false: the original rule (any node above a floor
+    //! belongs to it: table tops, landings, places through a missed slab)
+    bool support_based_assignment = true;
+    //! Surface nodes strictly between a connector's floors and this close to its
+    //! footprint are on the connector (landings, first and last steps) [m]
+    double landing_distance_m = 1.5;
+    //! A free-space place belongs to a floor only below the next floor minus this [m]
+    double slab_margin_m = 0.3;
+    //! A free-space place over a connector's footprint needs a walkable surface node at
+    //! its floor's height within this radius (or, without surface layers, an obstacle
+    //! point at that height beneath it); else it hangs over the stairwell [m]
+    double void_search_radius_m = 0.75;
 
     //! Buffer around the trajectory hull for connector footprints [m]
     double connector_buffer_m = 0.6;

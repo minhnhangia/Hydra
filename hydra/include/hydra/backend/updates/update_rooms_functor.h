@@ -59,7 +59,8 @@ struct UpdateRoomsFunctor : public UpdateFunctor {
                     spark_dsg::SceneGraph& graph) const;
 
   //! Places outside connectors, without edges between floors
-  spark_dsg::SceneGraphLayer::Ptr splitByFloor(const spark_dsg::SceneGraphLayer& places) const;
+  spark_dsg::SceneGraphLayer::Ptr splitByFloor(const spark_dsg::SceneGraphLayer& places,
+                                               bool require_floor = false) const;
 
   //! Tag each room with the floor most of its places are on
   void tagRoomFloors(spark_dsg::SceneGraph& graph) const;

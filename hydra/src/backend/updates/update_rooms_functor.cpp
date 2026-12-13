@@ -113,7 +113,8 @@ void UpdateRoomsFunctor::call(const SceneGraph&,
   // TODO(nathan) pass in timestamp?
   SceneGraphLayer::Ptr split;
   if (config.split_by_floor) {
-    split = splitByFloor(*places_layer);
+    const auto floors = dsg.graph->findLayer(DsgLayers::FLOORS);
+    split = splitByFloor(*places_layer, floors && floors->numNodes() > 0);
   }
 
   auto rooms = room_finder->findRooms(split ? *split : *places_layer);
@@ -126,9 +127,14 @@ void UpdateRoomsFunctor::call(const SceneGraph&,
   return;
 }
 
-SceneGraphLayer::Ptr UpdateRoomsFunctor::splitByFloor(const SceneGraphLayer& places) const {
-  auto split = places.clone([](const SceneGraphNode& node) {
-    return !getFloorTag(node.attributes(), "connector_id");
+SceneGraphLayer::Ptr UpdateRoomsFunctor::splitByFloor(const SceneGraphLayer& places,
+                                                       bool require_floor) const {
+  // rooms are made of floor places: not connector places and, once floors exist, not
+  // places the floors functor left without a floor (over a stairwell, through a slab)
+  auto split = places.clone([require_floor](const SceneGraphNode& node) {
+    const auto& attrs = node.attributes();
+    return !getFloorTag(attrs, "connector_id") &&
+           (!require_floor || getFloorTag(attrs, "floor_id"));
   });
 
   std::vector<std::pair<NodeId, NodeId>> to_remove;
