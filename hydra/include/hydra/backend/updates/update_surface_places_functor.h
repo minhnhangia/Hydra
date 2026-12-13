@@ -59,6 +59,12 @@ struct Update2dPlacesFunctor : public UpdateFunctor {
     double connection_max_delta_z = 0.5;
     //! How much to inflate place ellipsoid relative to bounding box
     double connection_ellipse_scale_factor = 1.0;
+    //! Also test each updated place against every place within this xy radius, not
+    //! only against the other updated places (0: upstream behaviour) [m]
+    double neighbor_search_radius_m = 3.0;
+    //! Also connect places whose boundaries come this close, when their ellipses do
+    //! not overlap (negative: ellipses only, upstream behaviour) [m]
+    double connection_max_hull_gap_m = 0.1;
     //! Association strategy for finding matches to active nodes
     MergeProposer::Config merge_proposer = {AssociationConfig{SemanticAssociation{}}};
   } const config;

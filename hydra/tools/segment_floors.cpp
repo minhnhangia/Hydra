@@ -13,6 +13,7 @@
 #include <hydra/backend/updates/update_floors_functor.h>
 #include <hydra/backend/updates/update_rooms_functor.h>
 #include <hydra/common/shared_dsg_info.h>
+#include <hydra/places/2d_places/place_splitting.h>
 #include <spark_dsg/node_symbol.h>
 #include <spark_dsg/scene_graph.h>
 
@@ -36,6 +37,8 @@ int main(int argc, char* argv[]) {
   std::vector<uint32_t> stairs_labels;
   std::vector<uint32_t> floor_labels;
   size_t spins = 3;
+  double relink_radius = 0.0;
+  double relink_hull_gap = 0.1;
   app.add_option("graph", input)->required()->check(CLI::ExistingFile);
   app.add_option("-c,--config", config_path, "Hydra config (backend/update_functors)")
       ->required()
@@ -45,6 +48,14 @@ int main(int argc, char* argv[]) {
   app.add_option("--stairs-label", stairs_labels, "mesh label(s) of stairs");
   app.add_option("--floor-label", floor_labels, "mesh label(s) of floor");
   app.add_option("--spins", spins, "update rounds (floors need confirm_spins)");
+  app.add_option("--relink-radius",
+                 relink_radius,
+                 "first link every mesh place to its spatial neighbours within this xy "
+                 "radius (the backend's neighbour search, applied to all places) [m]");
+  app.add_option("--relink-hull-gap",
+                 relink_hull_gap,
+                 "with --relink-radius: also link places whose boundaries are this close "
+                 "(negative: ellipse overlap only) [m]");
   CLI11_PARSE(app, argc, argv);
   google::InitGoogleLogging(argv[0]);
 
@@ -60,6 +71,19 @@ int main(int argc, char* argv[]) {
   dsg->graph->mergeGraph(*old);
   if (old->hasMesh()) {
     dsg->graph->setMesh(old->mesh());
+  }
+
+  if (relink_radius > 0.0) {
+    std::set<spark_dsg::NodeId> ids;
+    if (const auto layer = dsg->graph->findLayer(DsgLayers::MESH_PLACES)) {
+      for (const auto& node : layer->nodes()) {
+        ids.insert(node.id);
+      }
+    }
+    const auto added = connectSpatialNeighbors(
+        *dsg->graph, DsgLayers::MESH_PLACES, ids, relink_radius, 0.0, 0.5, relink_hull_gap);
+    LOG(INFO) << "relinked " << added << " mesh-place edge(s) among " << ids.size()
+              << " place(s)";
   }
 
   const std::string ns = "backend/update_functors/";

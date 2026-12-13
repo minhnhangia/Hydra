@@ -148,6 +148,8 @@ void declare_config(Update2dPlacesFunctor::Config& config) {
   field(config.connection_overlap_threshold, "connection_overlap_threshold");
   field(config.connection_max_delta_z, "connection_max_delta_z");
   field(config.connection_ellipse_scale_factor, "connection_ellipse_scale_factor");
+  field(config.neighbor_search_radius_m, "neighbor_search_radius_m", "m");
+  field(config.connection_max_hull_gap_m, "connection_max_hull_gap_m", "m");
   field(config.merge_proposer, "merge_proposer");
 }
 
@@ -305,7 +307,8 @@ void Update2dPlacesFunctor::cleanup(SharedDsgInfo& dsg) const {
                                     *other,
                                     config.connection_overlap_threshold,
                                     config.connection_max_delta_z,
-                                    ea)) {
+                                    ea,
+                                    config.connection_max_hull_gap_m)) {
         // this is safe because we clone the siblings before iterating
         graph.removeEdge(node_id, other_id);
       }
@@ -326,11 +329,24 @@ void Update2dPlacesFunctor::cleanup(SharedDsgInfo& dsg) const {
                                    other,
                                    config.connection_overlap_threshold,
                                    config.connection_max_delta_z,
-                                   ea)) {
+                                   ea,
+                                   config.connection_max_hull_gap_m)) {
         graph.insertEdge(node_id, other_id, ea.clone());
       }
     }
   }
+
+  // the checked nodes against their neighbours in the whole layer: the frontend links
+  // only places active together and the loop above only checked nodes, so a patch
+  // archived next to an older, already archived one never got an edge to it
+  const auto added = connectSpatialNeighbors(graph,
+                                             config.layer,
+                                             checked_nodes,
+                                             config.neighbor_search_radius_m,
+                                             config.connection_overlap_threshold,
+                                             config.connection_max_delta_z,
+                                             config.connection_max_hull_gap_m);
+  MLOG(1) << "linked " << added << " edge(s) to spatial neighbours";
 }
 
 void Update2dPlacesFunctor::updateMeshIndices(const SceneGraph& graph,

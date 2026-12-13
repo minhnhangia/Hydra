@@ -1,6 +1,10 @@
 #pragma once
 #include <spark_dsg/edge_attributes.h>
 #include <spark_dsg/node_attributes.h>
+#include <spark_dsg/scene_graph.h>
+
+#include <set>
+#include <string>
 
 namespace kimera_pgmo {
 class MeshDelta;
@@ -51,10 +55,35 @@ void decomposePlace(const kimera_pgmo::MeshDelta& delta,
                     const double connection_ellipse_scale_factor,
                     std::vector<Place2d>& descendants);
 
+/**
+ * @brief Connect two places whose connection ellipses overlap or, with max_hull_gap >= 0,
+ * whose boundaries come within max_hull_gap of each other (the bounding-rectangle
+ * ellipses of irregular patches can miss patches that touch), within the height limit.
+ */
 bool shouldAddPlaceConnection(const spark_dsg::Place2dNodeAttributes& attrs1,
                               const spark_dsg::Place2dNodeAttributes& attrs2,
                               const double place_overlap_threshold,
                               const double place_max_neighbor_z_diff,
-                              spark_dsg::EdgeAttributes& edge_attrs);
+                              spark_dsg::EdgeAttributes& edge_attrs,
+                              const double max_hull_gap = -1.0);
+
+//! Smallest xy distance between two place boundaries (closed polygons; inf if empty)
+double boundaryGap(const std::vector<Eigen::Vector3d>& a, const std::vector<Eigen::Vector3d>& b);
+
+/**
+ * @brief Connect each of `nodes` to every place of `layer` whose position is within
+ * `radius` (xy) and that passes shouldAddPlaceConnection, unless already connected.
+ *
+ * The frontend links only places active at the same time, so a new patch next to an
+ * archived one gets no edge from it; this restores those edges.
+ * @returns the number of edges added
+ */
+size_t connectSpatialNeighbors(spark_dsg::SceneGraph& graph,
+                               const std::string& layer,
+                               const std::set<spark_dsg::NodeId>& nodes,
+                               double radius,
+                               double place_overlap_threshold,
+                               double place_max_neighbor_z_diff,
+                               double max_hull_gap = -1.0);
 
 }  // namespace hydra

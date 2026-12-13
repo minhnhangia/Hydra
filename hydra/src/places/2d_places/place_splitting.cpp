@@ -6,6 +6,10 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "hydra/places/2d_places/ellipsoid_math.h"
 
 namespace hydra {
@@ -280,21 +284,125 @@ bool shouldAddPlaceConnection(const Place2dNodeAttributes& attrs1,
                               const Place2dNodeAttributes& attrs2,
                               const double place_overlap_threshold,
                               const double place_max_neighbor_z_diff,
-                              EdgeAttributes& edge_attrs) {
+                              EdgeAttributes& edge_attrs,
+                              const double max_hull_gap) {
   double overlap_distance =
       ellipse::getEllipsoidTransverseOverlapDistance(attrs1.ellipse_matrix_compress,
                                                      attrs1.ellipse_centroid.head(2),
                                                      attrs2.ellipse_matrix_compress,
                                                      attrs2.ellipse_centroid.head(2));
   double centroid_height_offset = std::abs(attrs1.position(2) - attrs2.position(2));
-  edge_attrs.weight = overlap_distance;
+  // degenerate ellipses give NaN, which counts as no overlap (and JSON cannot hold it)
+  if (!std::isfinite(overlap_distance)) {
+    overlap_distance = -std::numeric_limits<double>::infinity();
+  }
+  edge_attrs.weight = std::isfinite(overlap_distance) ? overlap_distance : 0.0;
   edge_attrs.weighted = true;
-  if (overlap_distance > place_overlap_threshold &&
-      centroid_height_offset < place_max_neighbor_z_diff) {
-    return true;
-  } else {
+  if (centroid_height_offset >= place_max_neighbor_z_diff) {
     return false;
   }
+
+  if (overlap_distance > place_overlap_threshold) {
+    return true;
+  }
+
+  return max_hull_gap >= 0.0 && boundaryGap(attrs1.boundary, attrs2.boundary) <= max_hull_gap;
+}
+
+namespace {
+
+double pointToBoundary(const Eigen::Vector2d& p, const std::vector<Eigen::Vector3d>& poly) {
+  double best = std::numeric_limits<double>::infinity();
+  for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+    const Eigen::Vector2d a = poly[j].head<2>();
+    const Eigen::Vector2d ab = poly[i].head<2>() - a;
+    const double len2 = ab.squaredNorm();
+    const double t = len2 > 0.0 ? std::clamp((p - a).dot(ab) / len2, 0.0, 1.0) : 0.0;
+    best = std::min(best, (p - (a + t * ab)).norm());
+  }
+  return best;
+}
+
+}  // namespace
+
+double boundaryGap(const std::vector<Eigen::Vector3d>& a, const std::vector<Eigen::Vector3d>& b) {
+  if (a.empty() || b.empty()) {
+    return std::numeric_limits<double>::infinity();
+  }
+
+  double best = std::numeric_limits<double>::infinity();
+  for (const auto& p : a) {
+    best = std::min(best, pointToBoundary(p.head<2>(), b));
+  }
+  for (const auto& p : b) {
+    best = std::min(best, pointToBoundary(p.head<2>(), a));
+  }
+  return best;
+}
+
+
+size_t connectSpatialNeighbors(spark_dsg::SceneGraph& graph,
+                               const std::string& layer,
+                               const std::set<spark_dsg::NodeId>& nodes,
+                               double radius,
+                               double place_overlap_threshold,
+                               double place_max_neighbor_z_diff,
+                               double max_hull_gap) {
+  const auto places = graph.findLayer(layer);
+  if (!places || radius <= 0.0) {
+    return 0;
+  }
+
+  // a place without a connection ellipse (too small to process) cannot be linked
+  const auto has_ellipse = [](const spark_dsg::Place2dNodeAttributes& attrs) {
+    return attrs.ellipse_matrix_compress.allFinite() &&
+           attrs.ellipse_matrix_compress.determinant() > 0.0;
+  };
+
+  std::vector<std::pair<spark_dsg::NodeId, spark_dsg::NodeId>> to_add;
+  std::vector<spark_dsg::EdgeAttributes> edge_attrs;
+  for (const auto node_id : nodes) {
+    const auto node = graph.findNode(node_id);
+    const auto attrs = node ? node->tryAttributes<spark_dsg::Place2dNodeAttributes>() : nullptr;
+    if (!attrs || !has_ellipse(*attrs)) {
+      continue;
+    }
+
+    for (const auto& other_node : places->nodes()) {
+      const auto other_id = other_node.id;
+      if (other_id == node_id || graph.hasEdge(node_id, other_id)) {
+        continue;
+      }
+
+      const auto other = other_node.tryAttributes<spark_dsg::Place2dNodeAttributes>();
+      if (!other || !has_ellipse(*other) ||
+          (other->position - attrs->position).head<2>().norm() > radius) {
+        continue;
+      }
+
+      spark_dsg::EdgeAttributes ea;
+      if (shouldAddPlaceConnection(*attrs,
+                                   *other,
+                                   place_overlap_threshold,
+                                   place_max_neighbor_z_diff,
+                                   ea,
+                                   max_hull_gap)) {
+        to_add.emplace_back(node_id, other_id);
+        edge_attrs.push_back(ea);
+      }
+    }
+  }
+
+  size_t added = 0;
+  for (size_t i = 0; i < to_add.size(); ++i) {
+    const auto& [source, target] = to_add[i];
+    if (graph.hasEdge(source, target)) {
+      continue;  // found from both ends
+    }
+    graph.insertEdge(source, target, edge_attrs[i].clone());
+    ++added;
+  }
+  return added;
 }
 
 }  // namespace hydra
