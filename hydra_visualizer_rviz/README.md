@@ -1,13 +1,16 @@
 # hydra_visualizer_rviz
 
-RViz panel **Scene Graph View** (`hydra_visualizer_rviz/DsgViewPanel`) for `hydra_visualizer`:
+RViz panel **Scene Graph View** (`hydra_visualizer_rviz/DsgViewPanel`) for `hydra_visualizer`.
+Preset, layout, floors and camera are rows on top (the selected layout and floors highlighted);
+mesh and layer details are in the *Mesh* and *Layers* tabs; ⚙ sets the visualizer namespace.
+`test_panel_render` builds it offscreen (`PANEL_PNG=/tmp/p.png` saves pictures of it).
 
 | Control | What it changes |
 |---|---|
 | Layout: Above mesh / In mesh / Exploded | `view.layout`: layers lifted by their `z_offset_scale` (Hydra's default); every node inside the mesh at a fixed height above its floor; the same with the storeys pulled apart (`explode_gap_m`) |
-| Mesh opacity, colour | `view.mesh_alpha` (vertex alpha; `kimera_pgmo_rviz` blends as soon as it is < 1), `view.mesh_color`: mesh colours, semantic, by floor, by room (nearest place's room), grey |
-| Floors, cut away above | `view.floors` (shown floors; mesh cropped to their height bands, nodes filtered), `view.cutaway_m` (mesh faces higher than this above their floor hidden) |
-| Layers, labels, hierarchy edges | `scene_graph_layer<k>.visualize`, `.text.draw`, `scene_graph_interlayer_*.draw` |
+| Mesh tab: opacity, colour, cut away above | `view.mesh_alpha` (vertex alpha; `kimera_pgmo_rviz` blends as soon as it is < 1), `view.mesh_color`: mesh colours, semantic, by floor, by room (nearest place's room), grey |
+| Floors (one toggle each, All) | `view.floors` (shown floors; mesh cropped to their height bands, nodes filtered); cut away above: `view.cutaway_m` (mesh faces higher than this above their floor hidden) |
+| Layers tab: layers, labels, hierarchy edges | `scene_graph_layer<k>.visualize`, `.text.draw`, `scene_graph_interlayer_*.draw` |
 | Node size | `view.node_scale` (all node, edge, label sizes) |
 | Presets | `presets/*.yaml`, plus the panel's `Preset Directory` (saved in the `.rviz` file) |
 | Camera | RViz Orbit view framing the building or the selected floor, oblique or from above |

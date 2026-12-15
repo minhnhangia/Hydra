@@ -61,6 +61,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_panel_loading test/test_panel_loading.cpp)
   target_link_libraries(test_panel_loading Qt5::Widgets)
   ament_target_dependencies(test_panel_loading pluginlib rviz_common)
+  # builds the panel offscreen; PANEL_PNG=<file> saves a picture of it
+  ament_add_gtest(test_panel_render test/test_panel_render.cpp)
+  target_link_libraries(test_panel_render ${PROJECT_NAME})
 endif()
 
 install(

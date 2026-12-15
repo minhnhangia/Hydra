@@ -5,9 +5,11 @@
 
 #include <OgreVector3.h>
 
-#include <QGroupBox>
+#include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QScrollArea>
+#include <QTabWidget>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -65,10 +67,36 @@ std::string stringAt(const YAML::Node& node, const std::string& fallback) {
   }
 }
 
-QGroupBox* group(const QString& title, QLayout* layout) {
-  auto box = new QGroupBox(title);
-  box->setLayout(layout);
-  return box;
+//! A small checkable button: one of a row of toggles (layouts, floors)
+QToolButton* toggleButton(const QString& text, const QString& tip) {
+  auto button = new QToolButton();
+  button->setText(text);
+  button->setToolTip(tip);
+  button->setCheckable(true);
+  button->setAutoRaise(false);
+  button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  return button;
+}
+
+//! A bold caption for a row of controls
+QLabel* caption(const QString& text) {
+  auto label = new QLabel(text);
+  label->setStyleSheet("font-weight: bold");
+  return label;
+}
+
+//! A tab page with a form-like grid
+//! A tab page; scrolls when the dock is short, so the tabs never force the panel's height
+QWidget* page(QLayout* layout) {
+  auto widget = new QWidget();
+  layout->setContentsMargins(6, 6, 6, 6);
+  widget->setLayout(layout);
+  auto scroll = new QScrollArea();
+  scroll->setWidget(widget);
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  return scroll;
 }
 
 }  // namespace
@@ -82,44 +110,48 @@ DsgViewPanel::~DsgViewPanel() {
 }
 
 void DsgViewPanel::buildUi() {
-  auto content = new QWidget();
-  auto root = new QVBoxLayout(content);
+  auto root = new QVBoxLayout(this);
+  root->setContentsMargins(4, 4, 4, 4);
+  root->setSpacing(4);
+  // selected toggles in the highlight colour, so the current layout / floors stand out
+  setStyleSheet(
+      "QToolButton { padding: 2px 3px; border: 1px solid palette(mid);"
+      " background: palette(button); }"
+      "QToolButton:hover { border-color: palette(highlight); }"
+      "QToolButton:checked { background: palette(highlight);"
+      " color: palette(highlighted-text); border-color: palette(highlight); }"
+      "QToolButton#settings { border: none; background: transparent; }");
+  auto rows = new QGridLayout();
+  rows->setHorizontalSpacing(6);
+  rows->setVerticalSpacing(4);
+  rows->setColumnStretch(1, 1);
+  root->addLayout(rows);
 
-  // connection
-  auto connection = new QHBoxLayout();
-  ns_edit_ = new QLineEdit(QString::fromStdString(ns_));
-  ns_edit_->setToolTip("Namespace of the hydra_visualizer node");
-  auto reconnect = new QPushButton("Connect");
-  connection->addWidget(new QLabel("Visualizer"));
-  connection->addWidget(ns_edit_, 1);
-  connection->addWidget(reconnect);
-  root->addLayout(connection);
-  status_ = new QLabel("waiting for the visualizer...");
-  status_->setWordWrap(true);
-  root->addWidget(status_);
-
-  // presets
-  auto presets = new QGridLayout();
+  // preset (+ settings button for the visualizer namespace)
+  auto presets = new QHBoxLayout();
   preset_combo_ = new QComboBox();
+  preset_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   auto apply = new QPushButton("Apply");
-  preset_help_ = new QLabel();
-  preset_help_->setWordWrap(true);
-  preset_help_->setStyleSheet("color: gray");
-  presets->addWidget(preset_combo_, 0, 0);
-  presets->addWidget(apply, 0, 1);
-  presets->addWidget(preset_help_, 1, 0, 1, 2);
-  presets->setColumnStretch(0, 1);
-  root->addWidget(group("Preset", presets));
+  apply->setToolTip("Apply the preset: layout, mesh, layers and camera at once");
+  auto settings = new QToolButton();
+  settings->setText(QString::fromUtf8("\u2699"));
+  settings->setToolTip("Visualizer namespace");
+  settings->setObjectName("settings");
+  presets->addWidget(preset_combo_, 1);
+  presets->addWidget(apply);
+  presets->addWidget(settings);
+  rows->addWidget(caption("Preset"), 0, 0);
+  rows->addLayout(presets, 0, 1);
 
-  // layout
-  auto layout = new QGridLayout();
+  // layout: three toggles; the storey gap only in the exploded layout
+  auto layout = new QHBoxLayout();
+  layout->setSpacing(0);
   layout_group_ = new QButtonGroup(this);
-  stacked_ = new QRadioButton(kLayouts[0].second);
-  in_mesh_ = new QRadioButton(kLayouts[1].second);
-  exploded_ = new QRadioButton(kLayouts[2].second);
-  stacked_->setToolTip("Each layer lifted above the mesh (Hydra's default)");
-  in_mesh_->setToolTip("Every node inside the mesh, at a fixed height above its floor");
-  exploded_->setToolTip("In mesh, with the storeys pulled apart");
+  layout_group_->setExclusive(true);
+  stacked_ = toggleButton(kLayouts[0].second, "Each layer lifted above the mesh (Hydra's default)");
+  in_mesh_ = toggleButton(kLayouts[1].second,
+                          "Every node inside the mesh, at a fixed height above its floor");
+  exploded_ = toggleButton(kLayouts[2].second, "In mesh, with the storeys pulled apart");
   layout_group_->addButton(stacked_, 0);
   layout_group_->addButton(in_mesh_, 1);
   layout_group_->addButton(exploded_, 2);
@@ -128,59 +160,88 @@ void DsgViewPanel::buildUi() {
   gap_->setSingleStep(0.5);
   gap_->setSuffix(" m");
   gap_->setToolTip("Extra gap between storeys in the exploded layout");
-  layout->addWidget(stacked_, 0, 0);
-  layout->addWidget(in_mesh_, 0, 1);
-  layout->addWidget(exploded_, 0, 2);
-  layout->addWidget(new QLabel("Storey gap"), 1, 0);
-  layout->addWidget(gap_, 1, 1);
-  root->addWidget(group("Layout", layout));
+  layout->addWidget(stacked_);
+  layout->addWidget(in_mesh_);
+  layout->addWidget(exploded_);
+  layout->addSpacing(4);
+  layout->addWidget(gap_);
+  rows->addWidget(caption("Layout"), 1, 0);
+  rows->addLayout(layout, 1, 1);
 
-  // mesh
+  // floors: one toggle per floor, filled from view_info
+  auto floors = new QHBoxLayout();
+  floors->setSpacing(0);
+  floors_box_ = new QWidget();
+  floors_row_ = new QHBoxLayout(floors_box_);
+  floors_row_->setContentsMargins(0, 0, 0, 0);
+  floors_row_->setSpacing(0);
+  auto all = new QToolButton();
+  all->setText("All");
+  all->setToolTip("Show every floor");
+  floors->addWidget(floors_box_, 1);
+  floors->addSpacing(4);
+  floors->addWidget(all);
+  rows->addWidget(caption("Floors"), 2, 0);
+  rows->addLayout(floors, 2, 1);
+
+  // camera shortcuts
+  auto camera = new QHBoxLayout();
+  camera->setSpacing(0);
+  const std::vector<std::tuple<QString, std::string, QString>> cameras{
+      {"Building", "building", "Frame the whole building from an angle"},
+      {"Top", "building_top", "The whole building from straight above"},
+      {"Floor", "floor", "Frame the selected floor (the lowest shown) from an angle"},
+      {"Floor plan", "floor_top", "The selected floor from straight above"}};
+  for (const auto& [label, which, tip] : cameras) {
+    auto button = new QToolButton();
+    button->setText(label);
+    button->setToolTip(tip);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    camera->addWidget(button);
+    connect(button, &QToolButton::clicked, this, [this, which = which]() {
+      applyCamera(which);
+    });
+  }
+  rows->addWidget(caption("Camera"), 3, 0);
+  rows->addLayout(camera, 3, 1);
+
+  // details in tabs
+  auto tabs = new QTabWidget();
+  tabs->setDocumentMode(true);
+
   auto mesh = new QGridLayout();
   opacity_ = new QSlider(Qt::Horizontal);
   opacity_->setRange(0, 100);
   opacity_->setToolTip("Mesh opacity (applied when the slider is released)");
   opacity_label_ = new QLabel("100 %");
-  opacity_label_->setMinimumWidth(45);
+  opacity_label_->setMinimumWidth(40);
   mesh_color_ = new QComboBox();
   for (const auto& [value, label] : kMeshColors) {
     mesh_color_->addItem(label, QString::fromStdString(value));
   }
-  mesh->addWidget(new QLabel("Opacity"), 0, 0);
-  mesh->addWidget(opacity_, 0, 1);
-  mesh->addWidget(opacity_label_, 0, 2);
-  mesh->addWidget(new QLabel("Colour"), 1, 0);
-  mesh->addWidget(mesh_color_, 1, 1, 1, 2);
-  mesh->setColumnStretch(1, 1);
-  root->addWidget(group("Mesh", mesh));
-
-  // floors
-  auto floors = new QVBoxLayout();
-  floors_box_ = new QWidget();
-  floors_grid_ = new QGridLayout(floors_box_);
-  floors_grid_->setContentsMargins(0, 0, 0, 0);
-  auto all = new QPushButton("All floors");
-  auto cut = new QHBoxLayout();
   cutaway_ = new QCheckBox("Cut away above");
-  cutaway_->setToolTip("Hide the mesh higher than this above each floor");
+  cutaway_->setToolTip("Hide the mesh higher than this above each floor (see inside rooms)");
   cutaway_m_ = new QDoubleSpinBox();
   cutaway_m_->setRange(0.3, 5.0);
   cutaway_m_->setSingleStep(0.1);
   cutaway_m_->setValue(1.8);
   cutaway_m_->setSuffix(" m");
-  cut->addWidget(cutaway_);
-  cut->addWidget(cutaway_m_);
-  cut->addStretch(1);
-  floors->addWidget(floors_box_);
-  floors->addWidget(all);
-  floors->addLayout(cut);
-  root->addWidget(group("Floors", floors));
+  mesh->addWidget(new QLabel("Opacity"), 0, 0);
+  mesh->addWidget(opacity_, 0, 1);
+  mesh->addWidget(opacity_label_, 0, 2);
+  mesh->addWidget(new QLabel("Colour"), 1, 0);
+  mesh->addWidget(mesh_color_, 1, 1, 1, 2);
+  mesh->addWidget(cutaway_, 2, 0, 1, 2);
+  mesh->addWidget(cutaway_m_, 2, 2);
+  mesh->setColumnStretch(1, 1);
+  mesh->setRowStretch(3, 1);
+  tabs->addTab(page(mesh), "Mesh");
 
-  // layers
   auto layers = new QVBoxLayout();
   layers_box_ = new QWidget();
   layers_grid_ = new QGridLayout(layers_box_);
   layers_grid_->setContentsMargins(0, 0, 0, 0);
+  layers_grid_->setVerticalSpacing(2);
   labels_ = new QCheckBox("Labels");
   interlayer_ = new QCheckBox("Hierarchy edges");
   interlayer_->setToolTip("Edges between layers (parent - child)");
@@ -193,57 +254,50 @@ void DsgViewPanel::buildUi() {
   node_size_->setRange(0, 40);
   node_size_->setToolTip("Scales nodes, edges and labels of every layer");
   node_size_label_ = new QLabel("1.0x");
-  node_size_label_->setMinimumWidth(45);
+  node_size_label_->setMinimumWidth(40);
   size->addWidget(new QLabel("Node size"));
   size->addWidget(node_size_, 1);
   size->addWidget(node_size_label_);
+  auto line = new QFrame();
+  line->setFrameShape(QFrame::HLine);
+  line->setFrameShadow(QFrame::Sunken);
   layers->addWidget(layers_box_);
+  layers->addWidget(line);
   layers->addLayout(extras);
   layers->addLayout(size);
-  root->addWidget(group("Layers", layers));
+  layers->addStretch(1);
+  tabs->addTab(page(layers), "Layers");
+  root->addWidget(tabs, 1);
 
-  // camera
-  auto camera = new QGridLayout();
-  const std::vector<std::tuple<QString, std::string, QString>> cameras{
-      {"Building", "building", "Frame the whole building from an angle"},
-      {"Building, top", "building_top", "The whole building from straight above"},
-      {"Floor", "floor", "Frame the selected floor (the lowest shown) from an angle"},
-      {"Floor, top", "floor_top", "The selected floor from straight above (a floor plan)"}};
-  for (size_t i = 0; i < cameras.size(); ++i) {
-    const auto& [label, which, tip] = cameras[i];
-    auto button = new QPushButton(label);
-    button->setToolTip(tip);
-    camera->addWidget(button, i / 2, i % 2);
-    connect(button, &QPushButton::clicked, this, [this, which = which]() {
-      applyCamera(which);
-    });
-  }
-  root->addWidget(group("Camera", camera));
-  root->addStretch(1);
-
-  auto scroll = new QScrollArea();
-  scroll->setWidget(content);
-  scroll->setWidgetResizable(true);
-  auto outer = new QVBoxLayout(this);
-  outer->setContentsMargins(0, 0, 0, 0);
-  outer->addWidget(scroll);
+  status_ = new QLabel("waiting for the visualizer...");
+  status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  root->addWidget(status_);
 
   // signals
-  connect(reconnect, &QPushButton::clicked, this, [this]() {
-    ns_ = ns_edit_->text().trimmed().toStdString();
-    connectToNode();
-    Q_EMIT configChanged();
+  connect(settings, &QToolButton::clicked, this, [this]() {
+    bool ok = false;
+    const auto text = QInputDialog::getText(this,
+                                            "Scene Graph View",
+                                            "Namespace of the hydra_visualizer node:",
+                                            QLineEdit::Normal,
+                                            QString::fromStdString(ns_),
+                                            &ok);
+    if (ok && !text.trimmed().isEmpty()) {
+      ns_ = text.trimmed().toStdString();
+      connectToNode();
+      Q_EMIT configChanged();
+    }
   });
-  connect(ns_edit_, &QLineEdit::returnPressed, reconnect, &QPushButton::click);
   connect(preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int i) {
-    preset_help_->setText(i >= 0 && i < static_cast<int>(presets_.size())
-                              ? QString::fromStdString(presets_[i].description)
-                              : QString());
+    preset_combo_->setToolTip(i >= 0 && i < static_cast<int>(presets_.size())
+                                  ? QString::fromStdString(presets_[i].description)
+                                  : QString());
   });
   connect(apply, &QPushButton::clicked, this, [this]() {
     applyPreset(preset_combo_->currentIndex());
   });
   connect(layout_group_, QOverload<int>::of(&QButtonGroup::idClicked), this, [this](int id) {
+    gap_->setVisible(id == 2);
     YAML::Node values;
     values["layout"] = kLayouts.at(id).first;
     setView(values);
@@ -271,7 +325,7 @@ void DsgViewPanel::buildUi() {
     values["mesh_color"] = mesh_color_->itemData(index).toString().toStdString();
     setView(values);
   });
-  connect(all, &QPushButton::clicked, this, [this]() {
+  connect(all, &QToolButton::clicked, this, [this]() {
     for (auto check : floor_checks_) {
       const QSignalBlocker blocker(check);
       check->setChecked(true);
@@ -328,7 +382,6 @@ void DsgViewPanel::load(const rviz_common::Config& config) {
   QString ns, presets;
   if (config.mapGetString("Namespace", &ns) && !ns.isEmpty()) {
     ns_ = ns.toStdString();
-    ns_edit_->setText(ns);
   }
 
   if (config.mapGetString("Preset Directory", &presets)) {
@@ -504,6 +557,7 @@ void DsgViewPanel::syncView(const YAML::Node& values) {
       layout_group_->button(i)->setChecked(true);
     }
   }
+  gap_->setVisible(layout == "exploded");
 
   {
     const QSignalBlocker blocker(gap_);
@@ -558,28 +612,35 @@ void DsgViewPanel::syncView(const YAML::Node& values) {
 
 void DsgViewPanel::rebuildFloors() {
   for (auto check : floor_checks_) {
-    floors_grid_->removeWidget(check);
+    floors_row_->removeWidget(check);
     check->deleteLater();
   }
   floor_checks_.clear();
+  if (no_floors_) {
+    floors_row_->removeWidget(no_floors_);
+    no_floors_->deleteLater();
+    no_floors_ = nullptr;
+  }
 
   if (!info_) {
     return;
   }
 
-  constexpr int columns = 5;
-  for (size_t i = 0; i < info_->floors.size(); ++i) {
-    const auto& floor = info_->floors[i];
-    auto check = new QCheckBox(QString::fromStdString(floor.id));
-    check->setToolTip(QString("floor at %1 m").arg(floor.z, 0, 'f', 2));
+  for (const auto& floor : info_->floors) {
+    auto check = toggleButton(QString::fromStdString(floor.id),
+                              QString("Show floor %1 (at %2 m)")
+                                  .arg(QString::fromStdString(floor.id))
+                                  .arg(floor.z, 0, 'f', 2));
     check->setChecked(floor.visible);
-    floors_grid_->addWidget(check, i / columns, i % columns);
-    connect(check, &QCheckBox::toggled, this, [this](bool) { sendFloors(); });
+    floors_row_->addWidget(check);
+    connect(check, &QToolButton::toggled, this, [this](bool) { sendFloors(); });
     floor_checks_.push_back(check);
   }
 
   if (floor_checks_.empty()) {
-    floors_grid_->addWidget(new QLabel("this graph has no floors"), 0, 0);
+    no_floors_ = new QLabel("this graph has no floors");
+    no_floors_->setStyleSheet("color: gray");
+    floors_row_->addWidget(no_floors_);
   }
 }
 
@@ -852,15 +913,20 @@ void DsgViewPanel::reloadPresets() {
   for (const auto& preset : presets_) {
     preset_combo_->addItem(QString::fromStdString(preset.name));
   }
-  preset_help_->setText(presets_.empty() ? "no presets found"
-                                         : QString::fromStdString(presets_[0].description));
+  for (int i = 0; i < static_cast<int>(presets_.size()); ++i) {
+    preset_combo_->setItemData(
+        i, QString::fromStdString(presets_[i].description), Qt::ToolTipRole);
+  }
+  preset_combo_->setToolTip(presets_.empty() ? "no presets found"
+                                             : QString::fromStdString(presets_[0].description));
   if (!errors.empty()) {
     setStatus(QString::fromStdString("preset error: " + errors.front()), true);
   }
 }
 
 void DsgViewPanel::setStatus(const QString& text, bool error) {
-  status_->setText(text);
+  status_->setText(QString::fromUtf8(error ? "\u26a0 " : "") + text);
+  status_->setToolTip(text);
   status_->setStyleSheet(error ? "color: #c0392b" : "color: gray");
 }
 

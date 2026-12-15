@@ -14,11 +14,12 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QSlider>
+#include <QToolButton>
 #include <config_utilities_msgs/srv/set_config.hpp>
 #include <map>
 #include <memory>
@@ -36,6 +37,7 @@ namespace hydra::visualizer_rviz {
 
 class DsgViewPanel : public rviz_common::Panel {
   Q_OBJECT
+  friend class PanelTestAccess;  // feeds view_info in the offscreen render test
 
  public:
   explicit DsgViewPanel(QWidget* parent = nullptr);
@@ -94,21 +96,20 @@ class DsgViewPanel : public rviz_common::Panel {
   bool syncing_ = false;
 
   // widgets
-  QLineEdit* ns_edit_ = nullptr;
   QLabel* status_ = nullptr;
   QComboBox* preset_combo_ = nullptr;
-  QLabel* preset_help_ = nullptr;
   QButtonGroup* layout_group_ = nullptr;
-  QRadioButton* stacked_ = nullptr;
-  QRadioButton* in_mesh_ = nullptr;
-  QRadioButton* exploded_ = nullptr;
+  QToolButton* stacked_ = nullptr;
+  QToolButton* in_mesh_ = nullptr;
+  QToolButton* exploded_ = nullptr;
   QDoubleSpinBox* gap_ = nullptr;
   QSlider* opacity_ = nullptr;
   QLabel* opacity_label_ = nullptr;
   QComboBox* mesh_color_ = nullptr;
   QWidget* floors_box_ = nullptr;
-  QGridLayout* floors_grid_ = nullptr;
-  std::vector<QCheckBox*> floor_checks_;
+  QHBoxLayout* floors_row_ = nullptr;
+  std::vector<QToolButton*> floor_checks_;
+  QLabel* no_floors_ = nullptr;
   QCheckBox* cutaway_ = nullptr;
   QDoubleSpinBox* cutaway_m_ = nullptr;
   QWidget* layers_box_ = nullptr;

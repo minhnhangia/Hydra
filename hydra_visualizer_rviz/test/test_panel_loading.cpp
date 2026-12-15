@@ -7,7 +7,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QRadioButton>
+#include <QButtonGroup>
 #include <QSlider>
 #include <pluginlib/class_loader.hpp>
 #include <rviz_common/panel.hpp>
@@ -27,7 +27,8 @@ TEST(PanelLoading, createsThroughPluginlib) {
   std::shared_ptr<rviz_common::Panel> panel;
   ASSERT_NO_THROW(panel = loader.createSharedInstance("hydra_visualizer_rviz/DsgViewPanel"));
   ASSERT_TRUE(panel);
-  EXPECT_EQ(panel->findChildren<QRadioButton*>().size(), 3);  // the layouts
+  ASSERT_EQ(panel->findChildren<QButtonGroup*>().size(), 1);
+  EXPECT_EQ(panel->findChildren<QButtonGroup*>()[0]->buttons().size(), 3);  // the layouts
   EXPECT_EQ(panel->findChildren<QSlider*>().size(), 2);       // opacity, node size
   // 4 shipped presets in the combo, 5 mesh colours
   int presets = -1, colours = -1;
