@@ -363,6 +363,8 @@ bool FloorView::keepFace(const Eigen::Vector3f& a,
 YAML::Node FloorView::summary() const {
   YAML::Node root;
   root["layout"] = layoutName(config_.layout);
+  root["node_scale"] = config_.node_scale;
+  root["mesh_alpha"] = config_.mesh_alpha;
   YAML::Node floors(YAML::NodeType::Sequence);
   for (const auto& floor : floors_) {
     YAML::Node info;

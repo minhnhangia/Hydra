@@ -219,6 +219,7 @@ TEST(FloorView, summaryListsFloorsInOrder) {
   const auto summary = view.summary();
   ASSERT_EQ(summary["floors"].size(), 3u);
   EXPECT_EQ(summary["layout"].as<std::string>(), "in_mesh");
+  EXPECT_DOUBLE_EQ(summary["node_scale"].as<double>(), 1.0);
   EXPECT_EQ(summary["floors"][1]["id"].as<std::string>(), "F1");
   EXPECT_DOUBLE_EQ(summary["floors"][1]["z"].as<double>(), 3.0);
   // F1's extent comes from its nodes (R1, p1 at x = 10)
