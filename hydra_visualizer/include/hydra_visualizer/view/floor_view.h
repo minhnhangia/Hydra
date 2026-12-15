@@ -62,6 +62,8 @@ struct ViewConfig {
   double node_scale = 1.0;
   //! A floor's band starts this far below its walkable surface (holds the slab)
   double band_margin_m = 0.5;
+  //! Same for mesh faces (by their centroid): tighter, so a storey's walls stay with it
+  double mesh_band_margin_m = 0.3;
   //! IN_MESH / EXPLODED heights above the node's floor
   double room_height_m = 1.2;
   double floor_height_m = 2.0;
@@ -98,6 +100,12 @@ struct NodeFloors {
   std::optional<size_t> upper;
 };
 
+//! Where a mesh face is drawn: its floor (index into FloorView::floors()) and shift
+struct FacePlacement {
+  size_t floor = 0;
+  double shift = 0.0;
+};
+
 class FloorView {
  public:
   //! No floors: every node visible at its own position, every face kept
@@ -124,18 +132,24 @@ class FloorView {
   //! Where the node is drawn in the IN_MESH / EXPLODED layouts
   Eigen::Vector3d position(const spark_dsg::SceneGraphNode& node) const;
 
-  //! Vertical shift of mesh geometry at height z (EXPLODED)
-  double meshShift(double z) const;
+  //! Floor of a mesh face, by its centroid (nullopt without floors)
+  std::optional<size_t> faceFloor(const Eigen::Vector3f& a,
+                                  const Eigen::Vector3f& b,
+                                  const Eigen::Vector3f& c) const;
 
-  //! Whether a mesh face stays (floor filter and cutaway)
-  bool keepFace(const Eigen::Vector3f& a,
-                const Eigen::Vector3f& b,
-                const Eigen::Vector3f& c) const;
+  //! Where a mesh face is drawn, or nullopt if the floor filter or the cutaway drops it.
+  //! The whole face moves with one floor in the EXPLODED layout, so faces crossing a
+  //! band boundary are not stretched across the gap.
+  std::optional<FacePlacement> placeFace(const Eigen::Vector3f& a,
+                                         const Eigen::Vector3f& b,
+                                         const Eigen::Vector3f& c) const;
 
   //! Summary for the panel: floors (id, z, xy extent) and the bounds of all nodes
   YAML::Node summary() const;
 
  private:
+  std::optional<size_t> bandWithMargin(double z, double margin) const;
+
   std::optional<size_t> resolve(const spark_dsg::SceneGraph& graph,
                                 const spark_dsg::SceneGraphNode& node,
                                 int depth);
@@ -160,7 +174,8 @@ class RoomLookup {
   RoomLookup(const spark_dsg::SceneGraph& graph, const FloorView& view);
 
   //! Room node of the nearest place within the radius, if any
-  std::optional<spark_dsg::NodeId> room(const Eigen::Vector3f& point) const;
+  std::optional<spark_dsg::NodeId> room(const Eigen::Vector3f& point,
+                                        std::optional<size_t> floor = std::nullopt) const;
 
   size_t numPlaces() const { return num_places_; }
 

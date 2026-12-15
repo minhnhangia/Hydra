@@ -88,6 +88,7 @@ void declare_config(ViewConfig& config) {
   field(config.explode_gap_m, "explode_gap_m", "m");
   field(config.node_scale, "node_scale");
   field(config.band_margin_m, "band_margin_m", "m");
+  field(config.mesh_band_margin_m, "mesh_band_margin_m", "m");
   field(config.room_height_m, "room_height_m", "m");
   field(config.floor_height_m, "floor_height_m", "m");
   field(config.building_height_m, "building_height_m", "m");
@@ -99,6 +100,7 @@ void declare_config(ViewConfig& config) {
   check(config.explode_gap_m, GE, 0.0, "explode_gap_m");
   check(config.node_scale, GT, 0.0, "node_scale");
   check(config.band_margin_m, GE, 0.0, "band_margin_m");
+  check(config.mesh_band_margin_m, GE, 0.0, "mesh_band_margin_m");
   check(config.room_color_radius_m, GT, 0.0, "room_color_radius_m");
 }
 
@@ -249,6 +251,10 @@ std::optional<size_t> FloorView::resolve(const SceneGraph& graph,
 }
 
 std::optional<size_t> FloorView::band(double z) const {
+  return bandWithMargin(z, config_.band_margin_m);
+}
+
+std::optional<size_t> FloorView::bandWithMargin(double z, double margin) const {
   if (floors_.empty() || !std::isfinite(z)) {
     return std::nullopt;
   }
@@ -256,7 +262,7 @@ std::optional<size_t> FloorView::band(double z) const {
   // the last floor whose band starts at or below z; below the first band: first floor
   size_t index = 0;
   for (size_t i = 1; i < floors_.size(); ++i) {
-    if (z >= floors_[i].z - config_.band_margin_m) {
+    if (z >= floors_[i].z - margin) {
       index = i;
     }
   }
@@ -317,47 +323,35 @@ Eigen::Vector3d FloorView::position(const SceneGraphNode& node) const {
   return pos;
 }
 
-double FloorView::meshShift(double z) const {
-  if (config_.layout != Layout::EXPLODED) {
-    return 0.0;
-  }
-
-  const auto index = band(z);
-  return index ? floors_[*index].shift : 0.0;
+std::optional<size_t> FloorView::faceFloor(const Eigen::Vector3f& a,
+                                           const Eigen::Vector3f& b,
+                                           const Eigen::Vector3f& c) const {
+  const double centroid = (a.z() + b.z() + c.z()) / 3.0;
+  return bandWithMargin(centroid, config_.mesh_band_margin_m);
 }
 
-bool FloorView::keepFace(const Eigen::Vector3f& a,
-                         const Eigen::Vector3f& b,
-                         const Eigen::Vector3f& c) const {
-  if (floors_.empty()) {
-    return true;
-  }
-
-  const bool filtered = !config_.floors.empty();
-  const bool cutaway = config_.cutaway_m > 0.0;
-  if (!filtered && !cutaway) {
-    return true;
-  }
-
-  const double centroid = (a.z() + b.z() + c.z()) / 3.0;
-  const auto index = band(centroid);
+std::optional<FacePlacement> FloorView::placeFace(const Eigen::Vector3f& a,
+                                                  const Eigen::Vector3f& b,
+                                                  const Eigen::Vector3f& c) const {
+  const auto index = faceFloor(a, b, c);
   if (!index) {
-    return true;
+    return FacePlacement{};
   }
 
   const auto& floor = floors_[*index];
-  if (filtered && !floor.visible) {
-    return false;
+  if (!config_.floors.empty() && !floor.visible) {
+    return std::nullopt;
   }
 
-  if (cutaway) {
+  if (config_.cutaway_m > 0.0) {
     const double lowest = std::min({a.z(), b.z(), c.z()});
     if (lowest > floor.z + config_.cutaway_m) {
-      return false;
+      return std::nullopt;
     }
   }
 
-  return true;
+  const double shift = config_.layout == Layout::EXPLODED ? floor.shift : 0.0;
+  return FacePlacement{*index, shift};
 }
 
 YAML::Node FloorView::summary() const {
@@ -420,8 +414,9 @@ int64_t RoomLookup::cellKey(int64_t band, int64_t ix, int64_t iy) const {
   return (band << 40) | (((ix + half) & 0xFFFFF) << 20) | ((iy + half) & 0xFFFFF);
 }
 
-std::optional<NodeId> RoomLookup::room(const Eigen::Vector3f& point) const {
-  const auto band = view_.band(point.z());
+std::optional<NodeId> RoomLookup::room(const Eigen::Vector3f& point,
+                                       std::optional<size_t> floor) const {
+  const auto band = floor ? floor : view_.band(point.z());
   if (!band || grid_.empty()) {
     return std::nullopt;
   }

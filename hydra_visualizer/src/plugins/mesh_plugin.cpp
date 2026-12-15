@@ -132,7 +132,7 @@ std::string MeshPlugin::viewSignature() const {
   std::stringstream ss;
   ss << static_cast<int>(c.layout == visualizer::Layout::EXPLODED) << "|" << c.mesh_alpha
      << "|" << static_cast<int>(c.mesh_color) << "|" << c.cutaway_m << "|"
-     << c.band_margin_m << "|" << c.room_color_radius_m << "|" << c.uniform_color << "|";
+     << c.mesh_band_margin_m << "|" << c.room_color_radius_m << "|" << c.uniform_color << "|";
   if (c.layout == visualizer::Layout::EXPLODED) {
     ss << c.explode_gap_m << "|";
   }

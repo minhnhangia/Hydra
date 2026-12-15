@@ -450,15 +450,14 @@ kimera_pgmo_msgs::msg::Mesh makeViewMeshMsg(const std_msgs::msg::Header& header,
     rooms = std::make_unique<RoomLookup>(graph, floors);
   }
 
-  const auto vertex_color = [&](size_t i) -> Color {
+  const auto vertex_color = [&](size_t i, size_t floor) -> Color {
     const auto& pos = mesh.points[i];
     if (config.mesh_color == MeshColorMode::FLOOR) {
-      const auto band = floors.band(pos.z());
-      return band ? floor_colors.at(*band) : config.uniform_color;
+      return floor < floor_colors.size() ? floor_colors[floor] : config.uniform_color;
     }
 
     if (rooms) {
-      const auto room = rooms->room(pos);
+      const auto room = rooms->room(pos, floor);
       if (!room) {
         return config.uniform_color;
       }
@@ -478,36 +477,64 @@ kimera_pgmo_msgs::msg::Mesh makeViewMeshMsg(const std_msgs::msg::Header& header,
   msg.header = header;
   msg.ns = ns;
 
-  // keep the faces the view shows, and only the vertices they use
+  // keep the faces the view shows, and only the vertices they use. A face moves with
+  // one floor, so a vertex shared by faces of two floors is copied (one per floor).
   constexpr int64_t kUnused = -1;
   std::vector<int64_t> remap(mesh.points.size(), kUnused);
+  std::vector<size_t> remap_floor(mesh.points.size(), 0);
+  std::unordered_map<uint64_t, int64_t> copies;
+  const uint64_t num_floors = std::max<size_t>(floors.floors().size(), 1);
   msg.vertices.reserve(mesh.points.size());
   msg.triangles.reserve(mesh.faces.size());
+
+  const auto add_vertex = [&](size_t i, const FacePlacement& place) {
+    const auto& pos = mesh.points[i];
+    auto& vertex = msg.vertices.emplace_back();
+    vertex.pos.x = pos.x();
+    vertex.pos.y = pos.y();
+    vertex.pos.z = pos.z() + place.shift;
+    vertex.has_color = true;
+    vertex.color = makeColorMsg(vertex_color(i, place.floor), config.mesh_alpha);
+    return static_cast<int64_t>(msg.vertices.size() - 1);
+  };
+
+  const auto vertex_index = [&](size_t i, const FacePlacement& place) -> int64_t {
+    if (remap[i] == kUnused) {
+      remap[i] = add_vertex(i, place);
+      remap_floor[i] = place.floor;
+      return remap[i];
+    }
+
+    if (remap_floor[i] == place.floor) {
+      return remap[i];
+    }
+
+    const uint64_t key = static_cast<uint64_t>(i) * num_floors + place.floor;
+    const auto iter = copies.find(key);
+    if (iter != copies.end()) {
+      return iter->second;
+    }
+
+    const auto index = add_vertex(i, place);
+    copies.emplace(key, index);
+    return index;
+  };
+
   for (const auto& face : mesh.faces) {
     if (face[0] >= mesh.points.size() || face[1] >= mesh.points.size() ||
         face[2] >= mesh.points.size()) {
       continue;
     }
 
-    if (!floors.keepFace(mesh.points[face[0]], mesh.points[face[1]], mesh.points[face[2]])) {
+    const auto place =
+        floors.placeFace(mesh.points[face[0]], mesh.points[face[1]], mesh.points[face[2]]);
+    if (!place) {
       continue;
     }
 
     auto& triangle = msg.triangles.emplace_back().vertex_indices;
     for (size_t k = 0; k < 3; ++k) {
-      auto& index = remap[face[k]];
-      if (index == kUnused) {
-        index = msg.vertices.size();
-        const auto& pos = mesh.points[face[k]];
-        auto& vertex = msg.vertices.emplace_back();
-        vertex.pos.x = pos.x();
-        vertex.pos.y = pos.y();
-        vertex.pos.z = pos.z() + floors.meshShift(pos.z());
-        vertex.has_color = true;
-        vertex.color = makeColorMsg(vertex_color(face[k]), config.mesh_alpha);
-      }
-
-      triangle[k] = index;
+      triangle[k] = vertex_index(face[k], *place);
     }
   }
 

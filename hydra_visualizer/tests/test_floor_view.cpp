@@ -68,6 +68,20 @@ std::unique_ptr<SceneGraph> makeBuilding() {
   return graph;
 }
 
+//! Shift of a flat face at height z, or nullopt if the view drops it
+std::optional<double> flatShift(const FloorView& view, float z) {
+  const Eigen::Vector3f a(0, 0, z), x(1, 0, 0), y(0, 1, 0);
+  const auto place = view.placeFace(a, a + x, a + y);
+  return place ? std::optional<double>(place->shift) : std::nullopt;
+}
+
+bool keep(const FloorView& view,
+          const Eigen::Vector3f& a,
+          const Eigen::Vector3f& b,
+          const Eigen::Vector3f& c) {
+  return view.placeFace(a, b, c).has_value();
+}
+
 ViewConfig layout(Layout layout) {
   ViewConfig config;
   config.layout = layout;
@@ -110,7 +124,7 @@ TEST(FloorView, stackedLayoutKeepsPositions) {
   const auto& graph = *building;
   const FloorView view(graph, ViewConfig{});
   EXPECT_FALSE(view.relayout());
-  EXPECT_DOUBLE_EQ(view.meshShift(4.0), 0.0);
+  EXPECT_EQ(flatShift(view, 4.0f), 0.0);
 }
 
 TEST(FloorView, inMeshHeightsAreFloorRelative) {
@@ -127,7 +141,7 @@ TEST(FloorView, inMeshHeightsAreFloorRelative) {
   EXPECT_DOUBLE_EQ(z("B0"_id), 6.0 + 4.0);  // above the top floor
   EXPECT_DOUBLE_EQ(z("p1"_id), 4.5);       // places keep their height
   EXPECT_DOUBLE_EQ(view.position(graph.getNode("R1"_id)).x(), 10.0);
-  EXPECT_DOUBLE_EQ(view.meshShift(4.0), 0.0);
+  EXPECT_EQ(flatShift(view, 4.0f), 0.0);
 }
 
 TEST(FloorView, explodedShiftsStoreys) {
@@ -143,9 +157,28 @@ TEST(FloorView, explodedShiftsStoreys) {
   EXPECT_DOUBLE_EQ(z("p2"_id), 6.5 + 8.0);
   EXPECT_DOUBLE_EQ(z("X0"_id), 1.5 + 2.0);  // halfway between its floors' shifts
   EXPECT_DOUBLE_EQ(z("B0"_id), 6.0 + 4.0 + 8.0);
-  EXPECT_DOUBLE_EQ(view.meshShift(0.1), 0.0);
-  EXPECT_DOUBLE_EQ(view.meshShift(3.2), 4.0);
-  EXPECT_DOUBLE_EQ(view.meshShift(9.0), 8.0);
+  EXPECT_EQ(flatShift(view, 0.1f), 0.0);
+  EXPECT_EQ(flatShift(view, 3.2f), 4.0);
+  EXPECT_EQ(flatShift(view, 9.0f), 8.0);
+}
+
+TEST(FloorView, explodedFacesMoveWhole) {
+  // a wall face crossing a band boundary: one floor, one shift for all three corners
+  const auto building = makeBuilding();
+  const auto& graph = *building;
+  const FloorView view(graph, layout(Layout::EXPLODED));
+  const Eigen::Vector3f low(0, 0, 2.62f), high(0, 0, 2.72f), side(0.1f, 0, 0);
+
+  const auto place = view.placeFace(low, high, high + side);
+  ASSERT_TRUE(place);
+  EXPECT_EQ(place->floor, 0u);  // centroid 2.69 m: below F1's mesh band (2.7 m)
+  EXPECT_EQ(place->shift, 0.0);
+  EXPECT_EQ(view.band(2.69), 1u);  // nodes use the wider margin
+
+  const auto slab = view.placeFace(Eigen::Vector3f(0, 0, 2.75f), high, high + side);
+  ASSERT_TRUE(slab);
+  EXPECT_EQ(slab->floor, 1u);
+  EXPECT_EQ(slab->shift, 4.0);
 }
 
 TEST(FloorView, floorFilterHidesOtherFloors) {
@@ -165,8 +198,8 @@ TEST(FloorView, floorFilterHidesOtherFloors) {
   EXPECT_TRUE(visible("B0"_id));
 
   const Eigen::Vector3f x(1, 0, 0), y(0, 1, 0), up(0, 0, 3.1f);
-  EXPECT_FALSE(view.keepFace(Eigen::Vector3f::Zero(), x, y));
-  EXPECT_TRUE(view.keepFace(up, up + x, up + y));
+  EXPECT_FALSE(keep(view, Eigen::Vector3f::Zero(), x, y));
+  EXPECT_TRUE(keep(view, up, up + x, up + y));
 }
 
 TEST(FloorView, cutawayDropsHighFaces) {
@@ -178,11 +211,12 @@ TEST(FloorView, cutawayDropsHighFaces) {
   const Eigen::Vector3f x(1, 0, 0), y(0, 1, 0);
   const auto at = [](float z) { return Eigen::Vector3f(0, 0, z); };
 
-  EXPECT_TRUE(view.keepFace(at(0.0f), at(0.0f) + x, at(0.1f) + y));  // floor
-  EXPECT_TRUE(view.keepFace(at(1.0f), at(2.4f) + x, at(2.4f) + y));  // wall reaching 1.8 m
-  EXPECT_FALSE(view.keepFace(at(2.0f), at(2.2f) + x, at(2.2f) + y));  // above the cut
-  EXPECT_TRUE(view.keepFace(at(3.0f), at(3.0f) + x, at(3.0f) + y));  // next floor's slab
-  EXPECT_FALSE(view.keepFace(at(9.0f), at(9.0f) + x, at(9.0f) + y));  // roof
+  EXPECT_TRUE(keep(view, at(0.0f), at(0.0f) + x, at(0.1f) + y));  // floor
+  EXPECT_TRUE(keep(view, at(1.0f), at(2.4f) + x, at(2.4f) + y));  // wall reaching 1.8 m
+  EXPECT_FALSE(keep(view, at(2.0f), at(2.2f) + x, at(2.2f) + y));  // above the cut
+  EXPECT_FALSE(keep(view, at(2.6f), at(2.6f) + x, at(2.6f) + y));  // top of the walls below
+  EXPECT_TRUE(keep(view, at(3.0f), at(3.0f) + x, at(3.0f) + y));  // next floor's slab
+  EXPECT_FALSE(keep(view, at(9.0f), at(9.0f) + x, at(9.0f) + y));  // roof
 }
 
 TEST(FloorView, unknownFloorNamesHideEveryFloor) {
@@ -207,9 +241,10 @@ TEST(FloorView, graphWithoutFloorsChangesNothing) {
   EXPECT_FALSE(view.band(1.0));
   EXPECT_TRUE(view.visible(graph.getNode("R0"_id)));
   EXPECT_DOUBLE_EQ(view.position(graph.getNode("R0"_id)).z(), 3.0);
-  EXPECT_TRUE(view.keepFace(Eigen::Vector3f::Zero(),
-                            Eigen::Vector3f(0, 0, 9),
-                            Eigen::Vector3f(1, 0, 9)));
+  EXPECT_TRUE(keep(view,
+                   Eigen::Vector3f::Zero(),
+                   Eigen::Vector3f(0, 0, 9),
+                   Eigen::Vector3f(1, 0, 9)));
 }
 
 TEST(FloorView, summaryListsFloorsInOrder) {
