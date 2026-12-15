@@ -75,6 +75,10 @@ Marker makeLayerEllipseBoundaries(const MeshPlacesPlugin::Config& config,
   std_msgs::msg::ColorRGBA color;
   geometry_msgs::msg::Point last_point;
   for (const auto& node : layer.nodes()) {
+    if (!info.valid(node)) {
+      continue;
+    }
+
     const auto attrs = node.tryAttributes<Place2dNodeAttributes>();
     if (!attrs || attrs->boundary.size() <= 1) {
       // TODO(nathan) log warning
@@ -82,7 +86,7 @@ Marker makeLayerEllipseBoundaries(const MeshPlacesPlugin::Config& config,
     }
 
     color = makeColorMsg(info.node_color(node), config.ellipse_alpha);
-    const auto pos = attrs->position;
+    const Eigen::Vector3d pos = attrs->position + info.shift(node);
     last_point.x = attrs->ellipse_matrix_expand(0, 0) + attrs->ellipse_centroid(0);
     last_point.y = attrs->ellipse_matrix_expand(1, 0) + attrs->ellipse_centroid(1);
     last_point.z = pos.z();
@@ -121,16 +125,19 @@ Marker makeLayerPolygonEdges(const MeshPlacesPlugin::Config& config,
   marker.scale.x = config.wireframe_scale;
 
   for (const auto& node : layer.nodes()) {
+    if (!info.valid(node)) {
+      continue;
+    }
+
     const auto attrs = node.tryAttributes<Place2dNodeAttributes>();
     if (!attrs || attrs->boundary.size() <= 1) {
       // TODO(nathan) log warning
       continue;
     }
 
-    const auto pos = attrs->position;
+    const Eigen::Vector3d pos = attrs->position + info.shift(node);
     geometry_msgs::msg::Point node_point;
-    tf2::convert(pos, node_point);
-    node_point.z += info.z_offset;
+    tf2::convert(info.position(node), node_point);
     const auto color = makeColorMsg(info.node_color(node), config.alpha);
 
     for (size_t i = 0; i < attrs->boundary.size(); ++i) {
@@ -163,12 +170,16 @@ Marker makeLayerPolygonBoundaries(const MeshPlacesPlugin::Config& config,
   marker.pose.position.z += config.collapse ? 0.0 : info.z_offset;
 
   for (const auto& node : layer.nodes()) {
+    if (!info.valid(node)) {
+      continue;
+    }
+
     const auto attrs = node.tryAttributes<Place2dNodeAttributes>();
     if (!attrs || attrs->boundary.size() <= 1) {
       continue;
     }
 
-    const auto pos = attrs->position;
+    const Eigen::Vector3d pos = attrs->position + info.shift(node);
     const auto color = config.use_node_color ? info.node_color(node) : Color();
     const auto color_msg = makeColorMsg(color, config.alpha);
 

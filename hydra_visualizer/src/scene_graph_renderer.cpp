@@ -93,6 +93,32 @@ struct InterlayerInfo {
   size_t num_since_last = 0;
 };
 
+//! Apply the floor-aware view to one layer's drawing context
+void applyView(const ViewState::Ptr& view, DrawingContext& context) {
+  // the lambdas hold the view, so they never outlive it
+  const auto& floors = view->floors;
+  const auto scale = floors.config().node_scale;
+  context.nodes.scale *= scale;
+  context.edges.scale *= scale;
+  context.text.scale *= scale;
+  context.text.height *= scale;
+  context.bounding_boxes.scale *= scale;
+  context.bounding_boxes.edge_scale *= scale;
+
+  if (!floors.config().floors.empty() && !floors.empty()) {
+    auto previous = context.filter;
+    context.filter = [view, previous](const SceneGraphNode& node) {
+      return view->floors.visible(node) && (!previous || previous(node));
+    };
+  }
+
+  if (floors.relayout() && !floors.empty()) {
+    context.node_shift = [view](const SceneGraphNode& node) -> Eigen::Vector3d {
+      return view->floors.position(node) - node.attributes().position;
+    };
+  }
+}
+
 }  // namespace
 
 InterlayerEdgeConfig::InterlayerEdgeConfig() { color = {}; }
@@ -297,7 +323,7 @@ void SceneGraphRenderer::drawInterlayerEdges(const std_msgs::msg::Header& header
       marker.action = Marker::ADD;
       marker.id = 0;
       marker.ns = ss.str();
-      marker.scale.x = new_conf.scale;
+      marker.scale.x = new_conf.scale * (view_ ? view_->floors.config().node_scale : 1.0);
     }
 
     auto& info = iter->second;
@@ -314,12 +340,10 @@ void SceneGraphRenderer::drawInterlayerEdges(const std_msgs::msg::Header& header
 
     auto& marker = msg.markers.at(info.marker_idx);
     auto& source_point = marker.points.emplace_back();
-    tf2::convert(source.attributes().position, source_point);
-    source_point.z += source_context->z_offset;
+    tf2::convert(source_context->position(source), source_point);
 
     auto& target_point = marker.points.emplace_back();
-    tf2::convert(target.attributes().position, target_point);
-    target_point.z += target_context->z_offset;
+    tf2::convert(target_context->position(target), target_point);
 
     if (info.adapter) {
       const auto [c_s, c_t] = info.adapter->getColor(graph, edge);
@@ -411,11 +435,57 @@ void SceneGraphRenderer::setContext(const SceneGraph& graph) const {
   contexts_.clear();
   const auto graph_config = graph_config_.get();
   const auto z_step = graph_config.layer_z_step;
-  const auto collapse = graph_config.collapse_layers;
+  const auto relayout = view_ && view_->floors.relayout();
+  const auto collapse = graph_config.collapse_layers || relayout;
   for (const auto& layer : graph.all_layers()) {
     const auto& info = getLayerInfo(layer.id);
-    contexts_.emplace(layer.id, info.context(graph, layer.id, z_step, collapse));
+    auto context = info.context(graph, layer.id, z_step, collapse);
+    if (context && view_) {
+      applyView(view_, *context);
+    }
+
+    contexts_.emplace(layer.id, context);
   }
+}
+
+void SceneGraphRenderer::setView(ViewState::Ptr view) { view_ = std::move(view); }
+
+std::optional<Color> SceneGraphRenderer::nodeColor(const SceneGraphNode& node) const {
+  const auto iter = contexts_.find(node.layer);
+  if (iter == contexts_.end() || !iter->second || !iter->second->node_color) {
+    return std::nullopt;
+  }
+
+  return iter->second->node_color(node);
+}
+
+std::map<std::string, std::string> SceneGraphRenderer::layerConfigKeys() const {
+  std::map<std::string, std::string> keys;
+  for (const auto& [key, info] : layers_) {
+    keys[LayerKeySelector{key}.str()] = "scene_graph_" + keyToLayerName(key);
+  }
+
+  return keys;
+}
+
+double SceneGraphRenderer::maxLayerOffset() const {
+  double offset = 0.0;
+  for (const auto& [key, context] : contexts_) {
+    if (context) {
+      offset = std::max(offset, context->z_offset);
+    }
+  }
+
+  return offset;
+}
+
+std::vector<std::string> SceneGraphRenderer::interlayerConfigKeys() const {
+  std::vector<std::string> keys;
+  for (const auto& [name, info] : interlayer_edges_) {
+    keys.push_back("scene_graph_interlayer_" + name);
+  }
+
+  return keys;
 }
 
 InterlayerEdgeConfig SceneGraphRenderer::getInterlayerEdgeConfig(LayerKey parent,

@@ -42,6 +42,7 @@
 
 #include "hydra_visualizer/adapters/mesh_color.h"
 #include "hydra_visualizer/layer_info.h"
+#include "hydra_visualizer/view/floor_view.h"
 
 namespace hydra::visualizer {
 
@@ -81,5 +82,17 @@ kimera_pgmo_msgs::msg::Mesh makeMeshMsg(const std_msgs::msg::Header& header,
                                         const spark_dsg::Mesh& mesh,
                                         const std::string& ns,
                                         MeshColoring::Ptr coloring = nullptr);
+
+/**
+ * @brief Mesh message for the floor-aware view: faces outside the shown floors or above
+ * the cutaway dropped (with their unused vertices), storeys shifted in the exploded
+ * layout, vertices coloured by the view's colour mode and given its alpha.
+ */
+kimera_pgmo_msgs::msg::Mesh makeViewMeshMsg(const std_msgs::msg::Header& header,
+                                            const spark_dsg::SceneGraph& graph,
+                                            const spark_dsg::Mesh& mesh,
+                                            const std::string& ns,
+                                            MeshColoring::Ptr source_coloring,
+                                            const ViewState& view);
 
 }  // namespace hydra::visualizer

@@ -1,0 +1,8 @@
+# Where Hydra's rooms are: room nodes inside a see-through mesh coloured by room.
+name: Rooms in mesh
+description: Rooms, floors and connectors inside a see-through mesh coloured by room (grey = no room within 1.5 m).
+view: {layout: in_mesh, mesh_alpha: 0.35, mesh_color: room, floors: [], cutaway_m: 0.0}
+layers: {"6": true, "5": true, "4p1": true, "4": true, "3": false, "3p1": false, "3p2": false, "2": false, "2p*": false}
+labels: true
+interlayer: true
+camera: building

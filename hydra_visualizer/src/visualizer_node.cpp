@@ -36,9 +36,11 @@
 #include "hydra_visualizer/visualizer_node.h"
 
 #include <config_utilities/config.h>
+#include <config_utilities/parsing/yaml.h>
 #include <config_utilities/validation.h>
 
 #include <fstream>
+#include <sstream>
 
 namespace hydra {
 
@@ -51,10 +53,16 @@ void declare_config(DsgVisualizer::Config& config) {
   field(config.renderer, "renderer");
   field(config.graph, "graph");
   field(config.plugins, "plugins");
+  field(config.view, "view");
 }
 
 DsgVisualizer::DsgVisualizer(const Config& config, ianvs::NodeHandle nh)
-    : config(config::checkValid(config)), nh_(nh), server_(nh_.node()) {
+    : config(config::checkValid(config)),
+      nh_(nh),
+      server_(nh_.node()),
+      view_config_("view", config.view, [this]() { view_changed_ = true; }),
+      view_info_pub_(nh_.create_publisher<String>("view_info",
+                                                  rclcpp::QoS(1).transient_local())) {
   renderer_ = std::make_shared<SceneGraphRenderer>(config.renderer, nh_);
   for (auto&& [name, plugin] : config.plugins) {
     plugins_.push_back(plugin.create(nh_, name));
@@ -109,7 +117,9 @@ void DsgVisualizer::spinOnce(bool force) {
   }
 
   bool has_change = false;
-  has_change = graph_->hasChange();
+  const bool graph_changed = graph_->hasChange() || force;
+  const bool view_changed = view_changed_.exchange(false);
+  has_change = graph_changed || view_changed;
   has_change |= renderer_->hasChange();
   for (const auto& plugin : plugins_) {
     if (plugin) {
@@ -130,12 +140,25 @@ void DsgVisualizer::spinOnce(bool force) {
     std_msgs::msg::Header header;
     header.frame_id = stamped_graph.frame_id;
     header.stamp = stamped_graph.timestamp.value_or(nh_.now());
-    renderer_->draw(header, *stamped_graph.graph);
+
+    const auto& graph = *stamped_graph.graph;
+    auto view = std::make_shared<visualizer::ViewState>();
+    view->floors = visualizer::FloorView(graph, view_config_.get());
+    view->graph_changed = graph_changed;
+    view->node_color = [renderer = renderer_](const spark_dsg::SceneGraphNode& node) {
+      return renderer->nodeColor(node);
+    };
+
+    renderer_->setView(view);
+    renderer_->draw(header, graph);
     for (const auto& plugin : plugins_) {
       if (plugin) {
-        plugin->draw(header, *stamped_graph.graph);
+        plugin->setView(view);
+        plugin->draw(header, graph);
       }
     }
+
+    publishViewInfo(view->floors);
   }  // end scope for stamped graph
 
   graph_->clearChangeFlag();
@@ -145,6 +168,37 @@ void DsgVisualizer::spinOnce(bool force) {
       plugin->clearChangeFlag();
     }
   }
+}
+
+void DsgVisualizer::publishViewInfo(const visualizer::FloorView& floors) {
+  auto root = floors.summary();
+  YAML::Node layers(YAML::NodeType::Map);
+  for (const auto& [key, config_key] : renderer_->layerConfigKeys()) {
+    layers[key] = config_key;
+  }
+
+  root["layers"] = layers;
+  root["interlayer"] = renderer_->interlayerConfigKeys();
+  root["stack_height"] = renderer_->maxLayerOffset();
+  std::vector<std::string> plugin_names;
+  for (const auto& plugin : plugins_) {
+    if (plugin) {
+      plugin_names.push_back(plugin->name);
+    }
+  }
+
+  root["plugins"] = plugin_names;
+
+  std::stringstream ss;
+  ss << root;
+  if (ss.str() == last_view_info_) {
+    return;
+  }
+
+  last_view_info_ = ss.str();
+  String msg;
+  msg.data = last_view_info_;
+  view_info_pub_->publish(msg);
 }
 
 void DsgVisualizer::saveConfigs(const std::filesystem::path& output) {
@@ -160,6 +214,7 @@ void DsgVisualizer::saveConfigs(const std::filesystem::path& output) {
   YAML::Node root;
   root["renderer"] = renderer_->dumpConfig();
   root["plugins"] = plugins;
+  root["view"] = config::toYaml(view_config_.get());
 
   std::ofstream fout(output);
   fout << root;

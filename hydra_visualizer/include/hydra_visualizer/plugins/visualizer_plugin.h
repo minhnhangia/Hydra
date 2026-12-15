@@ -38,6 +38,8 @@
 
 #include <std_msgs/msg/header.hpp>
 
+#include "hydra_visualizer/view/floor_view.h"
+
 namespace hydra {
 
 class VisualizerPlugin {
@@ -60,10 +62,14 @@ class VisualizerPlugin {
 
   virtual YAML::Node dumpConfig() const { return YAML::Node(); }
 
+  //! Floor-aware view for the next draw; plugins that draw geometry may follow it
+  virtual void setView(visualizer::ViewState::Ptr view) { view_ = std::move(view); }
+
   const std::string name;
 
  protected:
   bool has_change_ = false;
+  visualizer::ViewState::Ptr view_;
 };
 
 }  // namespace hydra

@@ -1,0 +1,8 @@
+# How the storeys connect: floors and stairs/ramps in a faint mesh, storeys pulled apart.
+name: Connectors
+description: Floors and connectors (stairs, ramps) only, storeys pulled apart in a faint mesh coloured by floor.
+view: {layout: exploded, mesh_alpha: 0.2, mesh_color: floor, floors: [], cutaway_m: 0.0}
+layers: {"6": true, "5": true, "4p1": true, "4": false, "3": false, "3p1": false, "3p2": false, "2": false, "2p*": false}
+labels: true
+interlayer: true
+camera: building

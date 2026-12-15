@@ -71,8 +71,13 @@ class MeshPlugin : public VisualizerPlugin {
 
   std::string getMsgNamespace() const;
 
+  //! View settings that change the mesh message; republish when they change
+  std::string viewSignature() const;
+
   std::optional<rclcpp::Time> last_pub_;
+  std::string last_signature_;
   rclcpp::Publisher<kimera_pgmo_msgs::msg::Mesh>::SharedPtr mesh_pub_;
+  rclcpp::Logger logger_;
 };
 
 void declare_config(MeshPlugin::Config& config);
