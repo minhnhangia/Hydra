@@ -38,6 +38,8 @@
 #include <config_utilities/parsing/yaml.h>
 #include <config_utilities/validation.h>
 
+#include <chrono>
+
 #include "hydra_visualizer/drawing.h"
 
 namespace hydra {
@@ -57,6 +59,7 @@ using MeshMsg = kimera_pgmo_msgs::msg::Mesh;
 using config::checkValid;
 using spark_dsg::SceneGraph;
 using visualizer::makeMeshMsg;
+using visualizer::makeViewMeshMsg;
 
 void declare_config(MeshPlugin::Config& config) {
   using namespace config;
@@ -70,7 +73,8 @@ MeshPlugin::MeshPlugin(const Config& config,
                        const std::string& name)
     : VisualizerPlugin(name),
       config_("mesh_plugin", checkValid(config), [this]() { has_change_ = true; }),
-      mesh_pub_(nh.create_publisher<MeshMsg>(name, rclcpp::QoS(1).transient_local())) {}
+      mesh_pub_(nh.create_publisher<MeshMsg>(name, rclcpp::QoS(1).transient_local())),
+      logger_(nh.logger()) {}
 
 MeshPlugin::~MeshPlugin() {}
 
@@ -80,15 +84,64 @@ void MeshPlugin::draw(const std_msgs::msg::Header& header, const SceneGraph& gra
     return;
   }
 
+  // the visualizer redraws everything on any change: skip the (large) mesh message
+  // unless the graph, this plugin's config or the mesh-related view settings changed
+  const auto signature = viewSignature();
+  const bool graph_changed = !view_ || view_->graph_changed;
+  if (last_pub_ && !has_change_ && !graph_changed && signature == last_signature_) {
+    return;
+  }
+
   const auto config = config_.get();
   const rclcpp::Time now(header.stamp);
-  if (last_pub_ && (now - *last_pub_).seconds() < config.min_mesh_separation_s) {
+  if (last_pub_ && graph_changed && !has_change_ && signature == last_signature_ &&
+      (now - *last_pub_).seconds() < config.min_mesh_separation_s) {
     return;
   }
 
   last_pub_ = now;
-  auto msg = makeMeshMsg(header, *mesh, getMsgNamespace(), config.coloring.create());
+  last_signature_ = signature;
+  if (!view_) {
+    mesh_pub_->publish(
+        makeMeshMsg(header, *mesh, getMsgNamespace(), config.coloring.create()));
+    return;
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  const auto msg = makeViewMeshMsg(
+      header, graph, *mesh, getMsgNamespace(), config.coloring.create(), *view_);
+  const auto built = std::chrono::steady_clock::now();
   mesh_pub_->publish(msg);
+  const auto sent = std::chrono::steady_clock::now();
+  using ms = std::chrono::duration<double, std::milli>;
+  RCLCPP_INFO_STREAM(logger_,
+                     "mesh: " << msg.vertices.size() << " vertices, "
+                              << msg.triangles.size() << " faces (built in "
+                              << static_cast<int>(ms(built - start).count())
+                              << " ms, published in "
+                              << static_cast<int>(ms(sent - built).count()) << " ms)");
+}
+
+std::string MeshPlugin::viewSignature() const {
+  if (!view_) {
+    return "";
+  }
+
+  const auto& floors = view_->floors;
+  const auto& c = floors.config();
+  std::stringstream ss;
+  ss << static_cast<int>(c.layout == visualizer::Layout::EXPLODED) << "|" << c.mesh_alpha
+     << "|" << static_cast<int>(c.mesh_color) << "|" << c.cutaway_m << "|"
+     << c.mesh_band_margin_m << "|" << c.room_color_radius_m << "|" << c.uniform_color << "|";
+  if (c.layout == visualizer::Layout::EXPLODED) {
+    ss << c.explode_gap_m << "|";
+  }
+
+  for (const auto& floor : floors.floors()) {
+    ss << floor.id << ":" << floor.visible << ",";
+  }
+
+  return ss.str();
 }
 
 void MeshPlugin::reset(const std_msgs::msg::Header& header) {

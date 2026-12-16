@@ -1,0 +1,8 @@
+# Hydra's classic view: each layer lifted above an opaque mesh.
+name: Hierarchy overview
+description: Layers stacked above the mesh, building at the top. Shows the hierarchy.
+view: {layout: stacked, mesh_alpha: 1.0, mesh_color: source, floors: [], cutaway_m: 0.0}
+layers: {"6": true, "5": true, "4p1": true, "4": true, "3": true, "3p1": true, "3p2": false, "2": true, "2p*": true}
+labels: true
+interlayer: true
+camera: building

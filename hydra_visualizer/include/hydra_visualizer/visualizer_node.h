@@ -34,6 +34,7 @@
  * -------------------------------------------------------------------------- */
 #pragma once
 
+#include <config_utilities/dynamic_config.h>
 #include <config_utilities/virtual_config.h>
 #include <config_utilities_ros/ros_dynamic_config_server.h>
 #include <ianvs/node_handle.h>
@@ -58,6 +59,8 @@ class DsgVisualizer {
     config::VirtualConfig<GraphWrapper> graph;
     //! Additional plugins for drawing scene graph information
     std::map<std::string, config::VirtualConfig<VisualizerPlugin, true>> plugins;
+    //! Floor-aware view (layout, mesh opacity, floor filter, ...); dynamic key "view"
+    visualizer::ViewConfig view;
   } const config;
 
   //! Construct the visualizer from a config
@@ -82,6 +85,9 @@ class DsgVisualizer {
 
   void saveConfigs(const std::filesystem::path& output);
 
+  //! Latched summary of floors and layers for the RViz panel
+  void publishViewInfo(const visualizer::FloorView& floors);
+
   ianvs::NodeHandle nh_;
   rclcpp::TimerBase::SharedPtr loop_timer_;
 
@@ -94,6 +100,11 @@ class DsgVisualizer {
   rclcpp::Service<std_srvs::srv::Empty>::SharedPtr redraw_service_;
   rclcpp::Service<std_srvs::srv::Empty>::SharedPtr reset_service_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr save_sub_;
+
+  config::DynamicConfig<visualizer::ViewConfig> view_config_;
+  std::atomic<bool> view_changed_{true};
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr view_info_pub_;
+  std::string last_view_info_;
 };
 
 void declare_config(DsgVisualizer::Config& config);

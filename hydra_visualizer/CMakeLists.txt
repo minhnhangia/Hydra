@@ -57,6 +57,7 @@ add_library(
   src/utils/marker_group_pub.cpp
   src/utils/marker_tracker.cpp
   src/utils/polygon_utilities.cpp
+  src/view/floor_view.cpp
   src/visualizer_node.cpp
 )
 target_include_directories(
@@ -92,6 +93,7 @@ if(BUILD_TESTING)
       tests/main.cpp
       tests/test_ear_clipping.cpp
       tests/test_layer_key_selector.cpp
+      tests/test_floor_view.cpp
   )
   target_link_libraries(test_${PROJECT_NAME} ${PROJECT_NAME})
 endif()

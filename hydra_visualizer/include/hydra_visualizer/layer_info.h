@@ -134,8 +134,11 @@ struct DrawingContext {
   using TextFunction = std::function<std::string(const Node&)>;
   using ColorFunction = std::function<Color(const Node&)>;
   using EdgeColorFunction = std::function<std::pair<Color, Color>(const Edge&)>;
+  using ShiftFunction = std::function<Eigen::Vector3d(const Node&)>;
 
   double z_offset;
+  //! Extra per-node offset (floor-relative layouts); empty means none
+  ShiftFunction node_shift;
 
   LayerConfig::Nodes nodes;
   LayerConfig::Edges edges;
@@ -151,6 +154,12 @@ struct DrawingContext {
   EdgeColorFunction edge_color;
 
   bool valid(const Node& node) const;
+
+  //! Per-node offset on top of the layer offset
+  Eigen::Vector3d shift(const Node& node) const;
+
+  //! Where a node is drawn: its position, the per-node shift and (optionally) z_offset
+  Eigen::Vector3d position(const Node& node, bool layer_offset = true) const;
 };
 
 class LayerInfo {

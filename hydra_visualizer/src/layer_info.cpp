@@ -137,6 +137,18 @@ bool DrawingContext::valid(const Node& node) const {
   return filter(node);
 }
 
+Eigen::Vector3d DrawingContext::shift(const Node& node) const {
+  return node_shift ? node_shift(node) : Eigen::Vector3d::Zero();
+}
+
+Eigen::Vector3d DrawingContext::position(const Node& node, bool layer_offset) const {
+  Eigen::Vector3d pos = node.attributes().position + shift(node);
+  if (layer_offset) {
+    pos.z() += z_offset;
+  }
+  return pos;
+}
+
 LayerInfo::LayerInfo(const std::string& ns, const LayerConfig& config)
     : config_(ns, config, [this]() { onConfigChange(); }) {
   onConfigChange();

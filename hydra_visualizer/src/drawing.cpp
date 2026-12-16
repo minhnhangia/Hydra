@@ -163,14 +163,19 @@ MarkerArray makeLayerBoundingBoxes(const std_msgs::msg::Header& header,
     const auto color = makeColorMsg(info.node_color(node), info.bounding_boxes.alpha);
     size_t offset = marker.points.size();
     drawBoundingBox(attrs->bounding_box, color, marker);
+    const Eigen::Vector3d shift = info.shift(node);
+    for (size_t i = offset; i < marker.points.size(); ++i) {
+      marker.points[i].x += shift.x();
+      marker.points[i].y += shift.y();
+      marker.points[i].z += shift.z();
+    }
 
     if (edges) {
       geometry_msgs::msg::Point node_centroid;
-      tf2::convert(attrs->position, node_centroid);
-      node_centroid.z += info.z_offset;
+      tf2::convert(info.position(node), node_centroid);
 
       geometry_msgs::msg::Point center_point;
-      tf2::convert(attrs->position, center_point);
+      tf2::convert(info.position(node, false), center_point);
       center_point.z += info.bounding_boxes.edge_break_ratio * info.z_offset;
 
       edges->points.push_back(node_centroid);
@@ -228,11 +233,8 @@ MarkerArray makeLayerNodeTextMarkers(const std_msgs::msg::Header& header,
     marker.scale.z = info.text.scale;
     marker.color = makeColorMsg(info.text_color);
 
-    tf2::convert(node.attributes().position, marker.pose.position);
+    tf2::convert(info.position(node, !info.text.collapse), marker.pose.position);
     marker.pose.position.z += info.text.height;
-    if (!info.text.collapse) {
-      marker.pose.position.z += info.z_offset;
-    }
 
     if (info.text.add_jitter) {
       static JitterGenerator jitters;
@@ -266,8 +268,7 @@ Marker makeLayerNodeMarkers(const std_msgs::msg::Header& header,
     }
 
     geometry_msgs::msg::Point node_centroid;
-    tf2::convert(node.attributes().position, node_centroid);
-    node_centroid.z += info.z_offset;
+    tf2::convert(info.position(node), node_centroid);
     marker.points.push_back(node_centroid);
 
     const auto desired_color = info.node_color(node);
@@ -307,13 +308,11 @@ Marker makeLayerEdgeMarkers(const std_msgs::msg::Header& header,
     }
 
     geometry_msgs::msg::Point source;
-    tf2::convert(source_node.attributes().position, source);
-    source.z += info.z_offset;
+    tf2::convert(info.position(source_node), source);
     marker.points.push_back(source);
 
     geometry_msgs::msg::Point target;
-    tf2::convert(target_node.attributes().position, target);
-    target.z += info.z_offset;
+    tf2::convert(info.position(target_node), target);
     marker.points.push_back(target);
 
     const auto [color_source, color_target] = info.edge_color(edge);
@@ -347,7 +346,7 @@ Marker makeLayerTextMarker(const std_msgs::msg::Header& header,
     const auto& attrs = node.attributes();
     if (!best_stamp || attrs.last_update_time_ns >= best_stamp.value()) {
       best_stamp = attrs.last_update_time_ns;
-      pos = attrs.position;
+      pos = info.position(node, false);
       if (info.node_text) {
         marker.text = info.node_text(node);
       }
@@ -395,6 +394,148 @@ kimera_pgmo_msgs::msg::Mesh makeMeshMsg(const std_msgs::msg::Header& header,
     triangle[0] = face[0];
     triangle[1] = face[1];
     triangle[2] = face[2];
+  }
+
+  return msg;
+}
+
+kimera_pgmo_msgs::msg::Mesh makeViewMeshMsg(const std_msgs::msg::Header& header,
+                                            const SceneGraph& graph,
+                                            const spark_dsg::Mesh& mesh,
+                                            const std::string& ns,
+                                            MeshColoring::Ptr source_coloring,
+                                            const ViewState& view) {
+  const auto& floors = view.floors;
+  const auto& config = floors.config();
+
+  // vertex colouring for the selected mode
+  MeshColoring::Ptr coloring;
+  switch (config.mesh_color) {
+    case MeshColorMode::SEMANTIC:
+      coloring = std::make_shared<SemanticMeshColoring>(SemanticMeshColoring::Config{});
+      break;
+    case MeshColorMode::UNIFORM:
+      coloring = std::make_shared<UniformMeshColoring>(config.uniform_color);
+      break;
+    case MeshColorMode::SOURCE:
+      coloring = source_coloring;
+      break;
+    default:
+      break;
+  }
+
+  if (!coloring && !mesh.has_colors) {
+    coloring = std::make_shared<UniformMeshColoring>(config.uniform_color);
+  }
+
+  const MeshColorAdapter adapter(mesh, coloring);
+  const auto node_color = [&](NodeId id) -> std::optional<Color> {
+    const auto node = graph.findNode(id);
+    return node && view.node_color ? view.node_color(*node) : std::nullopt;
+  };
+
+  // floor colours (FLOOR mode); fall back to a categorical palette by floor rank
+  std::vector<Color> floor_colors;
+  if (config.mesh_color == MeshColorMode::FLOOR) {
+    const CategoricalColormap palette{CategoricalColormap::Config{}};
+    for (size_t i = 0; i < floors.floors().size(); ++i) {
+      floor_colors.push_back(
+          node_color(floors.floors()[i].id).value_or(palette.getColor(i)));
+    }
+  }
+
+  std::unique_ptr<RoomLookup> rooms;
+  std::unordered_map<NodeId, Color> room_colors;
+  if (config.mesh_color == MeshColorMode::ROOM) {
+    rooms = std::make_unique<RoomLookup>(graph, floors);
+  }
+
+  const auto vertex_color = [&](size_t i, size_t floor) -> Color {
+    const auto& pos = mesh.points[i];
+    if (config.mesh_color == MeshColorMode::FLOOR) {
+      return floor < floor_colors.size() ? floor_colors[floor] : config.uniform_color;
+    }
+
+    if (rooms) {
+      const auto room = rooms->room(pos, floor);
+      if (!room) {
+        return config.uniform_color;
+      }
+
+      auto iter = room_colors.find(*room);
+      if (iter == room_colors.end()) {
+        iter = room_colors.emplace(*room, node_color(*room).value_or(config.uniform_color))
+                   .first;
+      }
+      return iter->second;
+    }
+
+    return adapter.getVertexColor(i);
+  };
+
+  kimera_pgmo_msgs::msg::Mesh msg;
+  msg.header = header;
+  msg.ns = ns;
+
+  // keep the faces the view shows, and only the vertices they use. A face moves with
+  // one floor, so a vertex shared by faces of two floors is copied (one per floor).
+  constexpr int64_t kUnused = -1;
+  std::vector<int64_t> remap(mesh.points.size(), kUnused);
+  std::vector<size_t> remap_floor(mesh.points.size(), 0);
+  std::unordered_map<uint64_t, int64_t> copies;
+  const uint64_t num_floors = std::max<size_t>(floors.floors().size(), 1);
+  msg.vertices.reserve(mesh.points.size());
+  msg.triangles.reserve(mesh.faces.size());
+
+  const auto add_vertex = [&](size_t i, const FacePlacement& place) {
+    const auto& pos = mesh.points[i];
+    auto& vertex = msg.vertices.emplace_back();
+    vertex.pos.x = pos.x();
+    vertex.pos.y = pos.y();
+    vertex.pos.z = pos.z() + place.shift;
+    vertex.has_color = true;
+    vertex.color = makeColorMsg(vertex_color(i, place.floor), config.mesh_alpha);
+    return static_cast<int64_t>(msg.vertices.size() - 1);
+  };
+
+  const auto vertex_index = [&](size_t i, const FacePlacement& place) -> int64_t {
+    if (remap[i] == kUnused) {
+      remap[i] = add_vertex(i, place);
+      remap_floor[i] = place.floor;
+      return remap[i];
+    }
+
+    if (remap_floor[i] == place.floor) {
+      return remap[i];
+    }
+
+    const uint64_t key = static_cast<uint64_t>(i) * num_floors + place.floor;
+    const auto iter = copies.find(key);
+    if (iter != copies.end()) {
+      return iter->second;
+    }
+
+    const auto index = add_vertex(i, place);
+    copies.emplace(key, index);
+    return index;
+  };
+
+  for (const auto& face : mesh.faces) {
+    if (face[0] >= mesh.points.size() || face[1] >= mesh.points.size() ||
+        face[2] >= mesh.points.size()) {
+      continue;
+    }
+
+    const auto place =
+        floors.placeFace(mesh.points[face[0]], mesh.points[face[1]], mesh.points[face[2]]);
+    if (!place) {
+      continue;
+    }
+
+    auto& triangle = msg.triangles.emplace_back().vertex_indices;
+    for (size_t k = 0; k < 3; ++k) {
+      triangle[k] = vertex_index(face[k], *place);
+    }
   }
 
   return msg;

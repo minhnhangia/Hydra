@@ -1,0 +1,8 @@
+# One storey as a plan: ceiling cut away, rooms and places on the floor, seen from above.
+name: Floor plan
+description: The selected floor only (the lowest ticked one), mesh cut 1.8 m above it, rooms and places, from above.
+view: {layout: in_mesh, mesh_alpha: 0.8, mesh_color: source, floors: current, cutaway_m: 1.8}
+layers: {"6": false, "5": true, "4p1": true, "4": true, "3": true, "3p1": false, "3p2": false, "2": true, "2p*": false}
+labels: true
+interlayer: true
+camera: floor_top

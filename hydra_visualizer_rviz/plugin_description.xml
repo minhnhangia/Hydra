@@ -1,0 +1,7 @@
+<library path="hydra_visualizer_rviz">
+  <class name="hydra_visualizer_rviz/DsgViewPanel"
+         type="hydra::visualizer_rviz::DsgViewPanel"
+         base_class_type="rviz_common::Panel">
+    <description>Scene graph view: layers above or inside the mesh, mesh opacity, floors, cutaway, layers, presets, camera</description>
+  </class>
+</library>

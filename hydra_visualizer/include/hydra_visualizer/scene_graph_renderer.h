@@ -43,6 +43,7 @@
 #include "hydra_visualizer/plugins/layer_plugin.h"
 #include "hydra_visualizer/utils/layer_key_selector.h"
 #include "hydra_visualizer/utils/marker_tracker.h"
+#include "hydra_visualizer/view/floor_view.h"
 
 namespace hydra {
 
@@ -107,6 +108,21 @@ class SceneGraphRenderer {
 
   YAML::Node dumpConfig() const;
 
+  //! Floor-aware view used by the next draw (layout, floor filter, node scale)
+  void setView(visualizer::ViewState::Ptr view);
+
+  //! Colour of a node as last drawn (nullopt if its layer is hidden or not drawn yet)
+  std::optional<spark_dsg::Color> nodeColor(const spark_dsg::SceneGraphNode& node) const;
+
+  //! Dynamic config keys of the layers drawn so far ("3p1" -> scene_graph_layer3p1)
+  std::map<std::string, std::string> layerConfigKeys() const;
+
+  //! Highest layer offset of the last draw (0 when layers sit in the mesh)
+  double maxLayerOffset() const;
+
+  //! Dynamic config keys of the interlayer edge settings created so far
+  std::vector<std::string> interlayerConfigKeys() const;
+
  protected:
   void drawInterlayerEdges(const std_msgs::msg::Header& header,
                            const spark_dsg::SceneGraph& graph,
@@ -137,6 +153,7 @@ class SceneGraphRenderer {
   mutable std::atomic<bool> has_change_;
   mutable std::map<spark_dsg::LayerKey, std::unique_ptr<visualizer::LayerInfo>> layers_;
   mutable std::map<spark_dsg::LayerKey, visualizer::DrawingContext::Ptr> contexts_;
+  visualizer::ViewState::Ptr view_;
 
   struct EdgeConfigInfo {
     spark_dsg::LayerKey parent;
