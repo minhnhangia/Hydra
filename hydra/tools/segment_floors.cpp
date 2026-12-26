@@ -1,11 +1,12 @@
 // Run the floor, room and building update functors on a saved scene graph.
 //
-//   segment_floors backend/dsg.json -c hydra_isaac_floors.yaml -o dsg_floors.json \
+//   segment_floors backend/dsg.json -c hydra_isaac_floors.yaml -o dsg_floors.json
 //       --body-height 0.59 --stairs-label 16 --floor-label 2
 //
 // Graphs saved before FLOORS existed keep BUILDINGS at layer 5; they are moved to the
 // current layer table (FLOORS 5, CONNECTORS 4p1, BUILDINGS 6) first. The functor
-// configs are read from the Hydra config under backend/update_functors/<name>.
+// configs are read from the Hydra config under backend/update_functors/<name>. The last
+// spin is the end-of-run one, and floors_report.json is written next to the output.
 #include <config_utilities/parsing/yaml.h>
 #include <config_utilities/printing.h>
 #include <glog/logging.h>
@@ -19,6 +20,7 @@
 
 #include <CLI/CLI.hpp>
 #include <chrono>
+#include <filesystem>
 
 using namespace hydra;
 using spark_dsg::DsgLayers;
@@ -39,6 +41,8 @@ int main(int argc, char* argv[]) {
   size_t spins = 3;
   double relink_radius = 0.0;
   double relink_hull_gap = 0.1;
+  bool floors_only = false;
+  bool keep_ids = false;
   app.add_option("graph", input)->required()->check(CLI::ExistingFile);
   app.add_option("-c,--config", config_path, "Hydra config (backend/update_functors)")
       ->required()
@@ -56,6 +60,8 @@ int main(int argc, char* argv[]) {
                  relink_hull_gap,
                  "with --relink-radius: also link places whose boundaries are this close "
                  "(negative: ellipse overlap only) [m]");
+  app.add_flag("--floors-only", floors_only, "leave the saved rooms and buildings alone");
+  app.add_flag("--keep-ids", keep_ids, "keep the floor and connector ids of the graph");
   CLI11_PARSE(app, argc, argv);
   google::InitGoogleLogging(argv[0]);
 
@@ -103,13 +109,20 @@ int main(int argc, char* argv[]) {
   UpdateBuildingsFunctor buildings(UpdateBuildingsFunctor::Config{});
 
   const auto unmerged = dsg->graph->clone();
-  UpdateInfo::ConstPtr info(new UpdateInfo{});
+  if (keep_ids) {
+    floors.seed(*dsg->graph);
+  }
+
   for (size_t i = 0; i < spins; ++i) {
+    auto info = std::make_shared<UpdateInfo>();
+    info->final_update = i + 1 == spins;
     const auto start = std::chrono::steady_clock::now();
     floors.call(*unmerged, *dsg, info);
     const auto mid = std::chrono::steady_clock::now();
-    rooms.call(*unmerged, *dsg, info);
-    buildings.call(*unmerged, *dsg, info);
+    if (!floors_only) {
+      rooms.call(*unmerged, *dsg, info);
+      buildings.call(*unmerged, *dsg, info);
+    }
     const auto end = std::chrono::steady_clock::now();
     LOG(INFO) << "spin " << i << ": floors "
               << std::chrono::duration<double, std::milli>(mid - start).count()
@@ -128,5 +141,7 @@ int main(int argc, char* argv[]) {
 
   graph.save(output, old->hasMesh());
   LOG(INFO) << "Saved " << output;
+  const auto folder = std::filesystem::absolute(output).parent_path();
+  floors.save(folder);
   return 0;
 }

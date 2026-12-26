@@ -3,6 +3,7 @@
 #include <spark_dsg/node_symbol.h>
 #include <spark_dsg/scene_graph.h>
 
+#include <algorithm>
 #include <cmath>
 #include <nlohmann/json.hpp>
 
@@ -93,6 +94,41 @@ void spin(const UpdateFloorsFunctor& functor, SharedDsgInfo& dsg, size_t times =
   }
 }
 
+void finalSpin(const UpdateFloorsFunctor& functor, SharedDsgInfo& dsg) {
+  auto info = std::make_shared<UpdateInfo>();
+  info->final_update = true;
+  functor.call(*dsg.graph->clone(), dsg, info);
+}
+
+bool hasProblem(const UpdateFloorsFunctor& functor, const std::string& kind) {
+  const auto report = functor.report();
+  const auto& problems = report["problems"];
+  return std::any_of(problems.begin(), problems.end(), [&](const auto& problem) {
+    return problem["kind"] == kind;
+  });
+}
+
+// 1.2 m wide flight along x: treads and risers, or one slope without steps
+void addFlight(Mesh& mesh, double x, double z, double run, double rise, size_t num_steps) {
+  const auto quad = [&](double x0, double z0, double x1, double z1) {
+    const size_t base = mesh.points.size();
+    mesh.points.emplace_back(x0, -0.6, z0);
+    mesh.points.emplace_back(x1, -0.6, z1);
+    mesh.points.emplace_back(x1, 0.6, z1);
+    mesh.points.emplace_back(x0, 0.6, z0);
+    mesh.faces.push_back({base, base + 1, base + 2});
+    mesh.faces.push_back({base, base + 2, base + 3});
+  };
+  if (!num_steps) {
+    quad(x, z, x + run, z + rise);
+  }
+  for (size_t i = 0; i < num_steps; ++i) {
+    const double x0 = x + run * i / num_steps;
+    const double z1 = z + rise * (i + 1) / num_steps;
+    quad(x0, z + rise * i / num_steps, x0, z1);
+    quad(x0, z1, x + run * (i + 1) / num_steps, z1);
+  }
+}
 
 SharedDsgInfo::Ptr makeDsgWithMeshPlaces() {
   return SharedDsgInfo::Ptr(new SharedDsgInfo({{{DsgLayers::AGENTS, 2},
@@ -241,50 +277,246 @@ TEST(UpdateFloorsFunctor, Ramp) {
   EXPECT_TRUE(connector.landing_z.empty());
 }
 
-TEST(UpdateFloorsFunctor, MeshDistinguishesStairsFromRamp) {
-  // the same 12 deg trajectory over a stepped mesh and over a smooth slope
-  for (const bool stepped : {true, false}) {
+struct ClimbCase {
+  double pitch_deg;
+  enum { NONE, SMOOTH, STEPPED } surface;
+  Type expected;
+};
+
+TEST(UpdateFloorsFunctor, FlightTypeFromPitchAndMesh) {
+  const std::vector<ClimbCase> cases{{2.0, ClimbCase::NONE, Type::UNKNOWN},
+                                     {2.9, ClimbCase::NONE, Type::RAMP},
+                                     {4.8, ClimbCase::NONE, Type::RAMP},
+                                     {4.8, ClimbCase::SMOOTH, Type::RAMP},
+                                     {7.5, ClimbCase::SMOOTH, Type::RAMP},
+                                     {9.5, ClimbCase::NONE, Type::RAMP},
+                                     {9.5, ClimbCase::SMOOTH, Type::RAMP},
+                                     {10.0, ClimbCase::STEPPED, Type::UNKNOWN},
+                                     {16.0, ClimbCase::SMOOTH, Type::UNKNOWN},
+                                     {16.0, ClimbCase::NONE, Type::STAIRS},
+                                     {20.0, ClimbCase::STEPPED, Type::STAIRS},
+                                     {32.0, ClimbCase::STEPPED, Type::STAIRS}};
+  for (const auto& test : cases) {
+    SCOPED_TRACE(testing::Message() << test.pitch_deg << " deg, surface " << test.surface);
     auto dsg = test::makeSharedDsg();
     auto& graph = *dsg->graph;
     const double rise = 2.6;
-    const double run = rise / std::tan(12.0 * M_PI / 180.0);
+    const double run = rise / std::tan(test.pitch_deg * M_PI / 180.0);
     TrajectoryBuilder traj(graph);
     traj.walk({{0.0, 0.0, 0.0},
                {6.0, 0.0, 0.0},
                {6.0 + run, 0.0, rise},
                {12.0 + run, 0.0, rise}});
-
-    auto mesh = std::make_shared<Mesh>(false, false, false);
-    const size_t num_steps = 16;
-    for (size_t i = 0; i < num_steps; ++i) {
-      const double x0 = 6.0 + run * i / num_steps;
-      const double x1 = 6.0 + run * (i + 1) / num_steps;
-      const double z0 = stepped ? rise * (i + 1) / num_steps : rise * i / num_steps;
-      const double z1 = stepped ? z0 : rise * (i + 1) / num_steps;
-      const size_t base = mesh->points.size();
-      mesh->points.emplace_back(x0, -0.6, z0);
-      mesh->points.emplace_back(x1, -0.6, z1);
-      mesh->points.emplace_back(x1, 0.6, z1);
-      mesh->points.emplace_back(x0, 0.6, z0);
-      mesh->faces.push_back({base, base + 1, base + 2});
-      mesh->faces.push_back({base, base + 2, base + 3});
+    if (test.surface != ClimbCase::NONE) {
+      auto mesh = std::make_shared<Mesh>(false, false, false);
+      addFlight(*mesh, 6.0, 0.0, run, rise, test.surface == ClimbCase::STEPPED ? 16 : 0);
+      graph.setMesh(mesh);
     }
-    graph.setMesh(mesh);
 
     UpdateFloorsFunctor functor(testConfig());
     spin(functor, *dsg);
 
+    ASSERT_EQ(graph.getLayer(DsgLayers::FLOORS).numNodes(), 2u);
     ASSERT_EQ(graph.getLayer(DsgLayers::CONNECTORS).numNodes(), 1u);
     const auto& connector = graph.getNode("X0"_id).attributes<ConnectorNodeAttributes>();
-    EXPECT_TRUE(connector.source_flags & ConnectorNodeAttributes::GEOMETRY);
-    if (stepped) {
-      EXPECT_EQ(connector.connector_type, Type::STAIRS);
-      EXPECT_NEAR(connector.step_height, rise / num_steps, 0.02);
-      EXPECT_EQ(connector.num_steps, num_steps);
-    } else {
-      EXPECT_EQ(connector.connector_type, Type::RAMP);
+    EXPECT_EQ(connector.connector_type, test.expected) << connector;
+    EXPECT_NEAR(connector.slope_deg, test.pitch_deg, 0.15 * test.pitch_deg);
+    EXPECT_EQ(connector.metadata.get()["status"], "confirmed");
+    if (test.expected == Type::STAIRS && test.surface == ClimbCase::STEPPED) {
+      EXPECT_TRUE(connector.source_flags & ConnectorNodeAttributes::GEOMETRY);
+      EXPECT_NEAR(connector.step_height, rise / 16, 0.03);
     }
   }
+}
+
+TEST(UpdateFloorsFunctor, RampWithLandings) {
+  // 1:12 with a level 1.5 m landing after every 0.75 m of rise
+  auto dsg = test::makeSharedDsg();
+  std::vector<Eigen::Vector3d> path{{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}};
+  for (int i = 0; i < 4; ++i) {
+    path.push_back(path.back() + Eigen::Vector3d(9.0, 0.0, 0.75));
+    path.push_back(path.back() + Eigen::Vector3d(1.5, 0.0, 0.0));
+  }
+  path.push_back(path.back() + Eigen::Vector3d(6.0, 0.0, 0.0));
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk(path);
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+  const auto& connector =
+      dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.connector_type, Type::RAMP) << connector;
+  EXPECT_NEAR(connector.slope_deg, 4.8, 1.0);
+}
+
+TEST(UpdateFloorsFunctor, HardestFlightDecides) {
+  // stairs to a landing, then a ramp
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0},
+             {8.0, 0.0, 0.0},
+             {11.0, 0.0, 1.65},
+             {13.0, 0.0, 1.65},
+             {25.0, 0.0, 3.3},
+             {33.0, 0.0, 3.3}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+  const auto& connector =
+      dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.connector_type, Type::STAIRS) << connector;
+  const auto flights = connector.metadata.get()["flights"];
+  ASSERT_EQ(flights.size(), 2u) << flights;
+  EXPECT_EQ(flights[0]["type"], "STAIRS");
+  EXPECT_EQ(flights[1]["type"], "RAMP");
+  EXPECT_NEAR(connector.slope_deg, 28.8, 3.0);
+}
+
+TEST(UpdateFloorsFunctor, LiftJoinsOnlyWhereItStops) {
+  // up two storeys past a floor that is visited by the stairs
+  auto dsg = test::makeSharedDsg();
+  auto& graph = *dsg->graph;
+  TrajectoryBuilder traj(graph);
+  traj.walk({{0.0, 0.0, 0.0},
+             {8.0, 0.0, 0.0},
+             {14.0, 0.0, 3.3},
+             {22.0, 0.0, 3.3},
+             {14.0, 0.0, 3.3},
+             {8.0, 0.0, 0.0},
+             {0.0, 0.0, 0.0},
+             {0.0, 5.0, 0.0}});
+  for (double z = 0.0; z < 6.55; z += 0.3) {
+    traj.add({0.0, 5.0, z});
+  }
+  traj.walk({{0.0, 5.0, 6.6}, {10.0, 5.0, 6.6}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_EQ(graph.getLayer(DsgLayers::FLOORS).numNodes(), 3u);
+  ASSERT_EQ(graph.getLayer(DsgLayers::CONNECTORS).numNodes(), 2u);
+  size_t num_lifts = 0;
+  for (const auto& node : graph.getLayer(DsgLayers::CONNECTORS).nodes()) {
+    const auto& connector = node.attributes<ConnectorNodeAttributes>();
+    if (connector.connector_type != Type::ELEVATOR) {
+      EXPECT_EQ(connector.connector_type, Type::STAIRS);
+      continue;
+    }
+    ++num_lifts;
+    EXPECT_NEAR(connector.rise, 6.6, 0.1);
+    EXPECT_NEAR(connector.position.x(), 0.0, 0.2);
+    EXPECT_NEAR(connector.position.y(), 5.0, 0.2);
+    EXPECT_EQ(connector.slope_deg, 0.0);
+  }
+  EXPECT_EQ(num_lifts, 1u);
+}
+
+TEST(UpdateFloorsFunctor, UnseenClimbIsInferred) {
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}});
+  traj.walk({{16.0, 0.0, 3.3}, {26.0, 0.0, 3.3}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+  const auto& connector =
+      dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.connector_type, Type::UNKNOWN);
+  EXPECT_FALSE(connector.traversed);
+  EXPECT_EQ(connector.metadata.get()["status"], "inferred");
+  EXPECT_TRUE(hasProblem(functor, "inferred"));
+}
+
+TEST(UpdateFloorsFunctor, SparsePosesStillJoinFloors) {
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0}, {8.0, 0.0, 0.0}, {13.7, 0.0, 3.3}, {23.0, 0.0, 3.3}}, 0.7);
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+  const auto& connector =
+      dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.connector_type, Type::STAIRS) << connector;
+  EXPECT_EQ(connector.metadata.get()["status"], "confirmed");
+}
+
+TEST(UpdateFloorsFunctor, RunEndsJustAfterAClimb) {
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {16.0, 0.0, 3.3}, {17.8, 0.0, 3.3}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::FLOORS).numNodes(), 1u);
+  finalSpin(functor, *dsg);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::FLOORS).numNodes(), 2u);
+  ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+  const auto& connector =
+      dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.connector_type, Type::STAIRS) << connector;
+}
+
+TEST(UpdateFloorsFunctor, RunEndsOnTheStairs) {
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {13.0, 0.0, 1.65}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  EXPECT_FALSE(hasProblem(functor, "unfinished"));
+  finalSpin(functor, *dsg);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::FLOORS).numNodes(), 1u);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::CONNECTORS).numNodes(), 0u);
+  EXPECT_TRUE(hasProblem(functor, "unfinished"));
+}
+
+TEST(UpdateFloorsFunctor, TypeNeedsAgreeingChecks) {
+  // stairs typed by pitch alone; the mesh that arrives later is smooth
+  auto dsg = test::makeSharedDsg();
+  auto& graph = *dsg->graph;
+  TrajectoryBuilder traj(graph);
+  const double run = 2.6 / std::tan(16.0 * M_PI / 180.0);
+  traj.walk(
+      {{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0 + run, 0.0, 2.6}, {12.0 + run, 0.0, 2.6}});
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  const auto type = [&]() {
+    return graph.getNode("X0"_id).attributes<ConnectorNodeAttributes>().connector_type;
+  };
+  ASSERT_EQ(type(), Type::STAIRS);
+
+  auto mesh = std::make_shared<Mesh>(false, false, false);
+  addFlight(*mesh, 6.0, 0.0, run, 2.6, 0);
+  graph.setMesh(mesh);
+  spin(functor, *dsg, 2);
+  EXPECT_EQ(type(), Type::STAIRS);
+  spin(functor, *dsg, 1);
+  EXPECT_EQ(type(), Type::UNKNOWN);
+  EXPECT_TRUE(hasProblem(functor, "conflict"));
+}
+
+TEST(UpdateFloorsFunctor, SeedKeepsIds) {
+  auto dsg = test::makeSharedDsg();
+  auto& graph = *dsg->graph;
+  addStairsScene(graph);
+  auto lower = std::make_unique<FloorNodeAttributes>();
+  lower->floor_z = 0.0;
+  graph.emplaceNode(DsgLayers::FLOORS, "F1"_id, std::move(lower));
+  auto upper = std::make_unique<FloorNodeAttributes>();
+  upper->floor_z = 3.3;
+  graph.emplaceNode(DsgLayers::FLOORS, "F0"_id, std::move(upper));
+
+  UpdateFloorsFunctor functor(testConfig());
+  functor.seed(graph);
+  spin(functor, *dsg);
+  ASSERT_EQ(graph.getLayer(DsgLayers::FLOORS).numNodes(), 2u);
+  EXPECT_NEAR(graph.getNode("F1"_id).attributes<FloorNodeAttributes>().floor_z, 0.0, 0.05);
+  const auto& connector = graph.getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+  EXPECT_EQ(connector.lower_floor, "F1"_id);
+  EXPECT_EQ(connector.upper_floor, "F0"_id);
 }
 
 TEST(UpdateFloorsFunctor, IdsStableUnderNoise) {
