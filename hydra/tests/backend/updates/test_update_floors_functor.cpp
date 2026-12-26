@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+
 #include <hydra/backend/updates/update_floors_functor.h>
 #include <spark_dsg/node_symbol.h>
 #include <spark_dsg/scene_graph.h>
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <nlohmann/json.hpp>
+#include <random>
 
 #include "hydra_test/shared_dsg_fixture.h"
 
@@ -34,15 +36,21 @@ struct TrajectoryBuilder {
   void add(const Eigen::Vector3d& position) {
     auto attrs = std::make_unique<AgentNodeAttributes>(std::chrono::nanoseconds(stamp_ns),
                                                        Eigen::Quaterniond::Identity(),
-                                                       position,
+                                                       position + offset(),
                                                        0);
     graph.emplaceNode(2, NodeSymbol('a', index++), std::move(attrs), 'a');
     stamp_ns += 1000000000;
   }
 
+  Eigen::Vector3d offset() {
+    return {0.0, 0.0, noise > 0.0 ? std::normal_distribution<double>(0.0, noise)(rng) : 0.0};
+  }
+
   SceneGraph& graph;
   size_t index = 0;
   uint64_t stamp_ns = 0;
+  double noise = 0.0;  // of the height [m]
+  std::mt19937 rng{0};
 };
 
 void addPlace(SceneGraph& graph,
@@ -347,7 +355,32 @@ TEST(UpdateFloorsFunctor, RampWithLandings) {
   const auto& connector =
       dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
   EXPECT_EQ(connector.connector_type, Type::RAMP) << connector;
-  EXPECT_NEAR(connector.slope_deg, 4.8, 1.0);
+  EXPECT_NEAR(connector.slope_deg, 4.8, 0.3);
+}
+
+TEST(UpdateFloorsFunctor, ShortLandingsDoNotLowerTheSlope) {
+  // runs shorter than the gentle window: 8 x 4.8 m at 1:12 with 1.5 m landings (3.7 deg with
+  // the landings), exact and with height noise
+  for (const double noise : {0.0, 0.01}) {
+    auto dsg = test::makeSharedDsg();
+    std::vector<Eigen::Vector3d> path{{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}};
+    for (int i = 0; i < 8; ++i) {
+      path.push_back(path.back() + Eigen::Vector3d(4.8, 0.0, 0.4));
+      path.push_back(path.back() + Eigen::Vector3d(1.5, 0.0, 0.0));
+    }
+    path.push_back(path.back() + Eigen::Vector3d(10.0, 0.0, 0.0));
+    TrajectoryBuilder traj(*dsg->graph);
+    traj.noise = noise;
+    traj.walk(path);
+
+    UpdateFloorsFunctor functor(testConfig());
+    spin(functor, *dsg);
+    ASSERT_TRUE(dsg->graph->hasNode("X0"_id));
+    const auto& connector =
+        dsg->graph->getNode("X0"_id).attributes<ConnectorNodeAttributes>();
+    EXPECT_EQ(connector.connector_type, Type::RAMP) << connector;
+    EXPECT_NEAR(connector.slope_deg, 4.76, 0.4) << "noise " << noise;
+  }
 }
 
 TEST(UpdateFloorsFunctor, HardestFlightDecides) {

@@ -303,6 +303,88 @@ std::vector<double> pathSlopes(const std::vector<Eigen::Vector3d>& path,
   return slopes;
 }
 
+// Slope of a climb without the landings in it, for climbs whose landings are too short for
+// the slope window. The heights are fitted with straight pieces (least squares, one more
+// piece only if it explains more than noise would: BIC); pieces flatter than `landing_ratio`
+// times the whole climb are landings, and the median of the others by length is returned.
+double slopeBetweenLandings(const std::vector<Eigen::Vector3d>& path,
+                            const std::vector<double>& s,
+                            double landing_ratio) {
+  constexpr size_t min_points = 3;      // per piece
+  constexpr double min_noise = 0.005;  // of the heights [m]
+  const size_t n = path.size();
+
+  // sums of 1, s, z, s^2, s*z, z^2 over the first i points, for line fits in O(1)
+  using Sums = Eigen::Matrix<double, 6, 1>;
+  std::vector<Sums, Eigen::aligned_allocator<Sums>> sums(n + 1, Sums::Zero());
+  for (size_t i = 0; i < n; ++i) {
+    const double u = s[i] - s[0];
+    const double z = path[i].z() - path[0].z();
+    Sums terms;
+    terms << 1.0, u, z, u * u, u * z, z * z;
+    sums[i + 1] = sums[i] + terms;
+  }
+  // slope and squared residuals of the line through points [first, end)
+  const auto fit = [&](size_t first, size_t end) -> std::pair<double, double> {
+    const Sums m = sums[end] - sums[first];
+    const double s_var = m[3] - m[1] * m[1] / m[0];
+    const double sz_cov = m[4] - m[1] * m[2] / m[0];
+    const double z_var = m[5] - m[2] * m[2] / m[0];
+    const double slope = s_var > 1.0e-6 ? sz_cov / s_var : 0.0;
+    return {slope, std::max(0.0, z_var - slope * sz_cov)};
+  };
+  const double whole = std::abs(fit(0, n).first);
+  if (n < 2 * min_points) {
+    return whole;
+  }
+
+  // height noise, from each point's distance to the line through its neighbours
+  std::vector<double> deviations;
+  for (size_t i = 1; i + 1 < n; ++i) {
+    const double ds = s[i + 1] - s[i - 1];
+    if (ds > 1.0e-6) {
+      const double t = (s[i] - s[i - 1]) / ds;
+      const double dz = path[i].z() - (1.0 - t) * path[i - 1].z() - t * path[i + 1].z();
+      deviations.push_back(std::abs(dz) / std::sqrt(1.0 + t * t + (1.0 - t) * (1.0 - t)));
+    }
+  }
+  const double noise = std::max(min_noise, quantile(deviations, 0.5) / 0.6745);
+  const double piece_cost = 3.0 * noise * noise * std::log(static_cast<double>(n));
+
+  // cheapest pieces that end at each point
+  std::vector<double> cost(n + 1, std::numeric_limits<double>::infinity());
+  std::vector<size_t> start(n + 1, 0);
+  cost[0] = 0.0;
+  for (size_t end = min_points; end <= n; ++end) {
+    for (size_t first = 0; first + min_points <= end; ++first) {
+      const double total = cost[first] + fit(first, end).second + piece_cost;
+      if (total < cost[end]) {
+        cost[end] = total;
+        start[end] = first;
+      }
+    }
+  }
+
+  std::vector<std::pair<double, double>> runs;  // slope, length
+  double length = 0.0;
+  for (size_t end = n; end > 0; end = start[end]) {
+    const double slope = std::abs(fit(start[end], end).first);
+    if (slope >= landing_ratio * whole) {
+      runs.push_back({slope, s[end - 1] - s[start[end]]});
+      length += runs.back().second;
+    }
+  }
+  std::sort(runs.begin(), runs.end());
+  double below = 0.0;
+  for (const auto& [slope, run] : runs) {
+    below += run;
+    if (below >= 0.5 * length) {
+      return slope;
+    }
+  }
+  return whole;
+}
+
 }  // namespace
 
 std::optional<NodeId> getFloorTag(const NodeAttributes& attrs, const std::string& key) {
@@ -1327,7 +1409,13 @@ std::vector<UpdateFloorsFunctor::Flight> UpdateFloorsFunctor::findFlights(
         for (size_t k = i; k <= end; ++k) {
           values.push_back(std::abs(slopes[k]));
         }
-        flight.pitch_deg = rad2deg(std::atan(quantile(values, 0.5)));
+        // a window longer than a landing averages it in
+        const std::vector<Eigen::Vector3d> climb(piece.begin() + i, piece.begin() + end + 1);
+        const std::vector<double> climb_s(piece_s.begin() + i, piece_s.begin() + end + 1);
+        flight.pitch_deg = rad2deg(std::atan(
+            window > config.slope_window_m
+                ? slopeBetweenLandings(climb, climb_s, config.flight_slope_ratio)
+                : quantile(values, 0.5)));
         flights.push_back(flight);
         rest.push_back({first + rest_start, first + i});
         rest_start = end;

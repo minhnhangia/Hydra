@@ -191,11 +191,12 @@ struct UpdateFloorsFunctor : public UpdateFunctor {
     Polygon footprint;
   };
 
-  //! Part of a connector's walked path between landings, lower end first
+  //! Part of a connector's walked path between landings, lower end first. A climb found
+  //! with the gentle window keeps landings shorter than that window
   struct Flight {
     using Type = spark_dsg::ConnectorNodeAttributes::Type;
     std::vector<Eigen::Vector3d> path;
-    double pitch_deg = 0.0;  //!< median slope of the path
+    double pitch_deg = 0.0;  //!< median slope of the path, landings left out
     double length_m = 0.0;   //!< horizontal
     double coverage = 0.0;   //!< share of the corridor with mesh
     std::optional<double> roughness_m;  //!< only with enough mesh
