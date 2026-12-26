@@ -164,6 +164,7 @@ class BackendModule : public kimera_pgmo::KimeraPgmoInterface, public Module {
 
   std::unique_ptr<std::thread> spin_thread_;
   std::atomic<bool> should_shutdown_{false};
+  bool stopped_{false};
   bool force_optimize_ = false;
   bool have_loopclosures_ = false;
   bool have_new_loopclosures_ = false;

@@ -150,11 +150,20 @@ void BackendModule::stopImpl() {
     VLOG(2) << "[Hydra Backend] stopped!";
   }
 
+  if (stopped_) {
+    return;  // stop() and the destructor both end here
+  }
+  stopped_ = true;
+
   if (config.finalize_on_shutdown) {
     auto info = getUpdateInfo(0);
     info->full_update = true;
     dsg_updater_->finalize(info);
   }
+
+  auto info = getUpdateInfo(0);
+  info->final_update = true;
+  dsg_updater_->callShutdownFunctors(info);
 }
 
 void BackendModule::stop() { stopImpl(); }

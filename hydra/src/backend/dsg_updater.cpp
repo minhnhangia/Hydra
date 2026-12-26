@@ -120,6 +120,12 @@ void DsgUpdater::save(const DataDirectory& output, const std::string& label) con
     // mesh implements vertex and face traits
     kimera_pgmo::WriteMesh(graph_path / "mesh.ply", *mesh, *mesh);
   }
+
+  for (const auto& [name, functor] : update_functors_) {
+    if (functor) {
+      functor->save(graph_path);
+    }
+  }
 }
 
 void DsgUpdater::reset(uint64_t timestamp_ns) {
@@ -251,6 +257,34 @@ void DsgUpdater::finalize(UpdateInfo::ConstPtr info) {
   }
 
   callFunctors(info);
+}
+
+void DsgUpdater::callShutdownFunctors(UpdateInfo::ConstPtr info) {
+  const auto floors = [this]() {
+    std::set<spark_dsg::NodeId> ids;
+    if (const auto layer = target_dsg_->graph->findLayer(spark_dsg::DsgLayers::FLOORS)) {
+      for (const auto& node : layer->nodes()) {
+        ids.insert(node.id);
+      }
+    }
+    return ids;
+  };
+
+  const auto before = floors();
+  for (const auto& [name, functor] : update_functors_) {
+    if (functor && functor->runsOnShutdown()) {
+      functor->call(*source_graph_, *target_dsg_, info);
+    }
+  }
+
+  if (floors() == before) {
+    return;
+  }
+  for (const auto& [name, functor] : update_functors_) {
+    if (functor && functor->dependsOnFloors()) {
+      functor->call(*source_graph_, *target_dsg_, info);
+    }
+  }
 }
 
 }  // namespace hydra

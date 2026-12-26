@@ -46,6 +46,8 @@ struct UpdateBuildingsFunctor : public UpdateFunctor {
             SharedDsgInfo& dsg,
             const UpdateInfo::ConstPtr& info) const override;
 
+  bool dependsOnFloors() const override { return true; }
+
  protected:
   //! building -> floors -> rooms, plus room <-> connector edges
   void updateWithFloors(spark_dsg::SceneGraph& graph, spark_dsg::NodeId building_id) const;

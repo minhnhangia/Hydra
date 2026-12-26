@@ -55,6 +55,8 @@ struct UpdateRoomsFunctor : public UpdateFunctor {
             SharedDsgInfo& dsg,
             const UpdateInfo::ConstPtr& info) const override;
 
+  bool dependsOnFloors() const override { return true; }
+
   void rewriteRooms(const spark_dsg::SceneGraphLayer* new_rooms,
                     spark_dsg::SceneGraph& graph) const;
 

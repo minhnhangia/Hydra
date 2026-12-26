@@ -95,6 +95,14 @@ class DsgUpdater {
 
   void finalize(UpdateInfo::ConstPtr info);
 
+  /**
+   * @brief Give functors that ask for it one last call, without merging any nodes
+   *
+   * Unlike finalize this is cheap. Functors that read the floors are only called if the
+   * floors changed.
+   */
+  void callShutdownFunctors(UpdateInfo::ConstPtr info);
+
  private:
   void callFunctors(UpdateInfo::ConstPtr info);
   void markNewNodes();

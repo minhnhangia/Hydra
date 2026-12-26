@@ -37,6 +37,7 @@
 #include <spark_dsg/spark_dsg_fwd.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -78,6 +79,8 @@ struct UpdateInfo {
   const std::unordered_map<spark_dsg::NodeId, size_t>* node_to_robot_id = nullptr;
   //! Archival information for mesh
   kimera_pgmo::MeshOffsetInfo mesh_offsets = {};
+  //! Last update of the run: decide what was waiting for more data
+  bool final_update = false;
 };
 
 struct UpdateFunctor {
@@ -106,6 +109,12 @@ struct UpdateFunctor {
   virtual void call(const Graph& unmerged,
                     SharedDsgInfo& dsg,
                     const UpdateInfo::ConstPtr& info) const = 0;
+  //! Whether the functor gets one more call (without merges) when the backend stops
+  virtual bool runsOnShutdown() const { return false; }
+  //! Whether the functor reads the floors, so has to follow when they change
+  virtual bool dependsOnFloors() const { return false; }
+  //! Write results that are not part of the scene graph
+  virtual void save(const std::filesystem::path&) const {}
 };
 
 }  // namespace hydra
