@@ -134,6 +134,10 @@ struct UpdateFloorsFunctor : public UpdateFunctor {
     double min_corridor_coverage = 0.5;
     //! Share of the residual a regular step has to explain to report a step height
     double min_riser_fit = 0.1;
+    //! A riser is reported if its period explains this share, or two flights agree
+    double min_lone_riser_fit = 0.5;
+    //! Two flights agree if their risers differ by at most this share
+    double riser_agreement = 0.25;
     //! Mesh checks that must agree before a connector changes type
     size_t type_change_checks = 3;
     //! Last update: a floor reached at the very end (or left at the very start) needs this

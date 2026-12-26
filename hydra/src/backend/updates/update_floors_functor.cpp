@@ -374,6 +374,8 @@ void declare_config(UpdateFloorsFunctor::Config& config) {
   field(config.corridor_height_m, "corridor_height_m", "m");
   field(config.min_corridor_coverage, "min_corridor_coverage");
   field(config.min_riser_fit, "min_riser_fit");
+  field(config.min_lone_riser_fit, "min_lone_riser_fit");
+  field(config.riser_agreement, "riser_agreement");
   field(config.type_change_checks, "type_change_checks");
   field(config.min_end_path_m, "min_end_path_m", "m");
 
@@ -1659,7 +1661,15 @@ void UpdateFloorsFunctor::classifyConnector(Connector& connector,
     if (flight.roughness_m) {
       attrs.source_flags |= ConnectorNodeAttributes::GEOMETRY;
     }
-    if (flight.type == Type::STAIRS && flight.riser_m > 0.0) {
+    // one short flight gives a riser up to 40 % off
+    const bool agreed = std::any_of(
+        connector.flights.begin(), connector.flights.end(), [&](const auto& other) {
+          return &other != &flight && other.riser_m > 0.0 &&
+                 std::abs(other.riser_m - flight.riser_m) <=
+                     config.riser_agreement * std::max(other.riser_m, flight.riser_m);
+        });
+    if (flight.type == Type::STAIRS && flight.riser_m > 0.0 &&
+        (agreed || flight.riser_fit >= config.min_lone_riser_fit)) {
       risers.push_back(flight.riser_m);
     }
     flights.push_back(
@@ -1776,6 +1786,7 @@ nlohmann::json UpdateFloorsFunctor::report() const {
     entry["floors"] = {NodeSymbol(attrs.lower_floor).str(true),
                        NodeSymbol(attrs.upper_floor).str(true)};
     entry["slope_deg"] = attrs.slope_deg;
+    entry["riser_m"] = attrs.step_height;  // 0: not measured
     entry["position"] = {attrs.position.x(), attrs.position.y(), attrs.position.z()};
     connectors.push_back(entry);
   }
