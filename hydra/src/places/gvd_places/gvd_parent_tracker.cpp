@@ -34,6 +34,8 @@
  * -------------------------------------------------------------------------- */
 #include "hydra/places/gvd_places/gvd_parent_tracker.h"
 
+#include <glog/logging.h>
+
 #include "hydra/places/gvd_places/gvd_utilities.h"
 
 namespace hydra::places {
@@ -57,9 +59,16 @@ bool GvdParentTracker::add(const GvdVoxel& voxel, const GlobalIndex& index) {
 uint8_t GvdParentTracker::add_unique(const VoronoiCheckConfig& config,
                                      const GlobalIndex& voxel,
                                      const GvdVoxel& neighbor) {
-  // the voxel is normally registered by add(); a lidar replay of the Isaac multi-floor
-  // bag reached here without it (std::out_of_range from at()), so start an empty set
-  auto& curr_parents = parents_[voxel];
+  // guard, cause not found: add() normally registers the voxel first, but this is also
+  // reached without it (at() threw std::out_of_range; lidar replays, and camera replays of
+  // the office at the first frame). Start an empty set and count how often.
+  const auto [iter, missing] = parents_.try_emplace(voxel);
+  if (missing) {
+    ++num_unregistered_;
+    LOG_IF(WARNING, num_unregistered_ == 1 || num_unregistered_ % 100000 == 0)
+        << "[GVD] " << num_unregistered_ << " voxel(s) without registered parents";
+  }
+  auto& curr_parents = iter->second;
 
   uint8_t curr_extra_basis = curr_parents.size();
   for (const auto& other : curr_parents) {

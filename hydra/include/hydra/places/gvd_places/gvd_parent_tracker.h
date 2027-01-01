@@ -68,7 +68,11 @@ struct GvdParentTracker {
 
   std::vector<Point> parents(const GlobalIndex& index) const;
 
+  //! how often add_unique() met a voxel that add() had not registered
+  size_t numUnregistered() const { return num_unregistered_; }
+
  private:
+  size_t num_unregistered_ = 0;
   GlobalIndexMap<BasisPointSet> parents_;
 };
 
