@@ -443,6 +443,43 @@ TEST(UpdateFloorsFunctor, LiftJoinsOnlyWhereItStops) {
     EXPECT_EQ(connector.slope_deg, 0.0);
   }
   EXPECT_EQ(num_lifts, 1u);
+  EXPECT_FALSE(hasProblem(functor, "skipped_floor"));
+}
+
+TEST(UpdateFloorsFunctor, ClimbToAFloorThatWasNotFoundIsReported) {
+  // the upper floor is seen too briefly to be one
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0},
+             {10.0, 0.0, 0.0},
+             {16.0, 0.0, 3.3},
+             {16.4, 0.0, 3.3},
+             {16.0, 0.0, 3.3},
+             {10.0, 0.0, 0.0},
+             {0.0, 0.0, 0.0}});
+
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::FLOORS).numNodes(), 1u);
+  EXPECT_EQ(dsg->graph->getLayer(DsgLayers::CONNECTORS).numNodes(), 0u);
+  EXPECT_TRUE(hasProblem(functor, "lost_climb"));
+}
+
+TEST(UpdateFloorsFunctor, ConnectorPastAFloorIsReported) {
+  // the outer stairs join the first and the third floor, drawn past the second
+  auto dsg = test::makeSharedDsg();
+  TrajectoryBuilder traj(*dsg->graph);
+  traj.walk({{0.0, 0.0, 0.0}, {8.0, 0.0, 0.0}, {14.0, 0.0, 3.3}, {24.0, 0.0, 3.3}});
+  UpdateFloorsFunctor one_storey(testConfig());
+  spin(one_storey, *dsg);
+  EXPECT_FALSE(hasProblem(one_storey, "skipped_floor"));
+  EXPECT_FALSE(hasProblem(one_storey, "lost_climb"));
+
+  traj.walk({{14.0, 0.0, 3.3}, {8.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {-12.0, 0.0, 6.6}, {-22.0, 0.0, 6.6}});
+  UpdateFloorsFunctor functor(testConfig());
+  spin(functor, *dsg);
+  ASSERT_EQ(dsg->graph->getLayer(DsgLayers::FLOORS).numNodes(), 3u);
+  EXPECT_TRUE(hasProblem(functor, "skipped_floor"));
 }
 
 TEST(UpdateFloorsFunctor, UnseenClimbIsInferred) {

@@ -1130,6 +1130,7 @@ void UpdateFloorsFunctor::updateConnectors(const std::vector<Sample>& samples,
   std::vector<Chain> chains;
   for (size_t v = 1; v < visits.size(); ++v) {
     if (visits[v - 1].level == visits[v].level) {
+      checkLostClimb(samples, visits[v - 1].level, visits[v - 1].end, visits[v].start);
       continue;
     }
 
@@ -1793,6 +1794,26 @@ void UpdateFloorsFunctor::addProblem(const std::string& kind,
   }
 }
 
+void UpdateFloorsFunctor::checkLostClimb(const std::vector<Sample>& samples,
+                                         int level,
+                                         size_t first,
+                                         size_t last) const {
+  double climb = 0.0;
+  for (size_t i = first; i <= last; ++i) {
+    const double dz = samples[i].ground.z() - levels_[level].z;
+    climb = std::abs(dz) > std::abs(climb) ? dz : climb;
+  }
+  if (std::abs(climb) < config.min_storey_height_m) {
+    return;
+  }
+
+  std::stringstream ss;
+  ss.precision(3);
+  ss << "was left for a climb of " << climb
+     << " m that reached no floor: that climb has no connector";
+  addProblem("lost_climb", NodeSymbol(*levels_[level].node_id).str(true), ss.str());
+}
+
 void UpdateFloorsFunctor::updateProblems() const {
   std::set<NodeId> joined;
   for (const auto& connector : connectors_) {
@@ -1803,6 +1824,21 @@ void UpdateFloorsFunctor::updateProblems() const {
       addProblem("inferred", name, "joins two visited floors, but the climb was not seen");
     } else if (connector.attrs.connector_type == ConnectorNodeAttributes::Type::UNKNOWN) {
       addProblem("unknown_type", name, "could not be typed");
+    }
+    // a lift passes floors, stairs and ramps do not: drift put a climb on the wrong floors, or
+    // the floor in between was not found
+    const bool passes_floor =
+        std::any_of(levels_.begin(), levels_.end(), [&](const auto& level) {
+          return level.confirmed && level.z > connector.attrs.z_bottom + 1.0e-3 &&
+                 level.z < connector.attrs.z_top - 1.0e-3;
+        });
+    if (!connector.lift &&
+        (passes_floor || connector.attrs.rise >= 2.0 * config.min_storey_height_m)) {
+      std::stringstream ss;
+      ss.precision(3);
+      ss << "climbs " << connector.attrs.rise << " m in one go, "
+         << (passes_floor ? "past a floor" : "so a floor in between may be missing");
+      addProblem("skipped_floor", name, ss.str());
     }
     for (const auto& flight : connector.flights) {
       if (flight.conflict) {

@@ -272,6 +272,11 @@ struct UpdateFloorsFunctor : public UpdateFunctor {
                          const Connector* previous,
                          bool checked,
                          bool final_update) const;
+  //! Report a climb from a floor that came back without reaching another one
+  void checkLostClimb(const std::vector<Sample>& samples,
+                      int level,
+                      size_t first,
+                      size_t last) const;
   void updateProblems() const;
   void addProblem(const std::string& kind,
                   const std::string& subject,
