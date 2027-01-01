@@ -63,6 +63,13 @@ void declare_config(VolumetricMap::Config& config) {
   field(config.truncation_distance, "truncation_distance", "m");
   field(config.with_semantics, "with_semantics");
   field(config.with_tracking, "with_tracking");
+  field(config.min_hits, "min_hits", "frames");
+  field(config.min_hit_ratio, "min_hit_ratio");
+  check(config.min_hits, LE, std::numeric_limits<uint16_t>::max(), "min_hits");
+  check(config.min_hit_ratio, GE, 0.0f, "min_hit_ratio");
+  // a voxel counts as seen past when the surface is more than a voxel behind it
+  checkCondition(!config.min_hits || config.truncation_distance > config.voxel_size,
+                 "min_hits needs truncation_distance > voxel_size");
 
   check(config.voxel_size, GT, 0, "voxel_size");
   check(config.voxels_per_side, GT, 0, "voxels_per_side");

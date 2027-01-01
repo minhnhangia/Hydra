@@ -239,8 +239,18 @@ size_t MarchingCubes::meshCube(const SdfPoints& points,
 
   const int* table_row = MarchingCubes::kTriangleTable[index];
 
-  int table_col = 0;
-  while (table_row[table_col] != -1) {
+  const auto is_measured = [&points](int edge) {
+    const auto& ends = kEdgeIndexPairs[edge];
+    return points[ends[0]].measured || points[ends[1]].measured;
+  };
+
+  size_t num_faces = 0;
+  for (int table_col = 0; table_row[table_col] != -1; table_col += 3) {
+    if (!is_measured(table_row[table_col]) || !is_measured(table_row[table_col + 1]) ||
+        !is_measured(table_row[table_col + 2])) {
+      continue;
+    }
+
     Mesh::Face face;
     for (int corner = 0; corner < 3; ++corner) {
       const auto edge = table_row[table_col + 2 - corner];
@@ -267,10 +277,10 @@ size_t MarchingCubes::meshCube(const SdfPoints& points,
       // computeNormal(mesh.points, mesh.faces.back());
     }
 
-    table_col += 3;
+    ++num_faces;
   }
 
-  return table_col / 3;
+  return num_faces;
 }
 
 // Lookup table from the 256 possible cube configurations from

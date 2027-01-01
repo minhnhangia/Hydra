@@ -255,6 +255,7 @@ void MeshIntegrator::meshBlockInterior(const BlockIndex& block_index,
 
     point.weight = voxel.weight;
     point.distance = voxel.distance;
+    point.measured = map.config.isMeasured(voxel);
     point.pos = coords + cube_coord_offsets_.col(i);
     point.color = voxel.color;
     if (semantics) {
@@ -353,6 +354,7 @@ void MeshIntegrator::meshBlockExterior(const BlockIndex& block_index,
     }
     point.distance = voxel->distance;
     point.weight = voxel->weight;
+    point.measured = map.config.isMeasured(*voxel);
     point.pos = coords + cube_coord_offsets_.col(i);
     point.color = voxel->color;
     if (semantic_voxel && !semantic_voxel->empty) {

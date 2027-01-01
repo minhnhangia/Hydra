@@ -53,6 +53,8 @@ struct SdfPoint {
   spark_dsg::Color color;
   std::optional<uint32_t> label;
   const TrackingVoxel* tracking_voxel = nullptr;
+  //! Whether a surface crossing next to this point is trusted
+  bool measured = true;
 };
 
 std::ostream& operator<<(std::ostream& out, const SdfPoint& point);
@@ -87,7 +89,8 @@ class MarchingCubes {
    * @param cube_index Lower corner voxel index for TSDF cube
    * @param cache Optional vertex index cache
    * @param compute_normals Compute normals for the cube (currently no-op)
-   * @returns Number of faces added for the cube
+   * @returns Number of faces added for the cube; faces with a crossing between two
+   * points that were not measured are left out
    */
   static size_t meshCube(const SdfPoints& points,
                          spark_dsg::Mesh& mesh,

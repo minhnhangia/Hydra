@@ -101,6 +101,19 @@ class VolumetricMap {
     bool with_semantics = false;
     //! Whether or not the map has a tracking layer.
     bool with_tracking = false;
+    //! Hit check: the mesh keeps a surface crossing only if a voxel beside it was
+    //! measured. Fusion also writes the truncation band behind and beside a surface, and
+    //! crossings there need not be real. 0 turns the check off. Hits and passes are
+    //! counted in frames.
+    size_t min_hits = 0;
+    //! A measured voxel needs at least this many hits for each time it was seen past
+    float min_hit_ratio = 0.1f;
+
+    //! Whether a voxel was measured often enough to support a surface
+    bool isMeasured(const TsdfVoxel& voxel) const {
+      return !min_hits || (voxel.hits >= min_hits &&
+                           voxel.hits >= min_hit_ratio * voxel.passes);
+    }
   } const config;
 
   explicit VolumetricMap(const Config& config);

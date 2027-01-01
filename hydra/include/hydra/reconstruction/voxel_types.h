@@ -76,6 +76,10 @@ struct TsdfVoxel {
   float distance = 0.0f;
   float weight = 0.0f;
   spark_dsg::Color color;
+  //! Frames with a measured surface in this voxel, and frames that saw past it (only
+  //! counted if the map has a hit check; not saved with the map)
+  uint16_t hits = 0;
+  uint16_t passes = 0;
 };
 
 // Based on the semantic voxel from Kimera-Semantics

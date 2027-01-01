@@ -80,6 +80,10 @@ inline bool measurementOutsideTruncation(const MapConfig& map_config,
                         !measurement.within_extra_integration_distance);
 }
 
+inline void countUp(uint16_t& count) {
+  count += count < std::numeric_limits<uint16_t>::max();
+}
+
 }  // namespace
 
 ProjectiveIntegrator::Config::Config()
@@ -141,6 +145,9 @@ void ProjectiveIntegrator::updateMap(const InputData& data,
 
   // TODO(nathan) think about converting the mask
   updateBlocks(block_indices, data, integration_mask, map);
+  if (map.config.min_hits) {
+    countHits(data, integration_mask, map);
+  }
 
   // De-allocate blocks that were not updated.
   for (const auto& idx : new_blocks) {
@@ -172,6 +179,39 @@ void ProjectiveIntegrator::updateBlocks(const BlockIndices& block_indices,
 
   for (auto& thread : threads) {
     thread.get();
+  }
+}
+
+void ProjectiveIntegrator::countHits(const InputData& data,
+                                     const cv::Mat& integration_mask,
+                                     VolumetricMap& map) const {
+  const Eigen::Isometry3f world_T_points =
+      data.points_in_world_frame ? Eigen::Isometry3f::Identity()
+                                 : data.getSensorPose().cast<float>();
+  auto& tsdf = map.getTsdfLayer();
+
+  // neighboring pixels often see the same voxel, so most repeats go right away
+  std::vector<TsdfVoxel*> hits;
+  for (int r = 0; r < data.vertex_map.rows; ++r) {
+    for (int c = 0; c < data.vertex_map.cols; ++c) {
+      if (!data.inRange(data.range_image.at<InputData::RangeType>(r, c)) ||
+          (!integration_mask.empty() && integration_mask.at<uint8_t>(r, c))) {
+        continue;
+      }
+
+      const auto& vertex = data.vertex_map.at<InputData::VertexType>(r, c);
+      const Point point = world_T_points * Point(vertex[0], vertex[1], vertex[2]);
+      auto voxel = tsdf.getVoxelPtr(point);
+      if (voxel && (hits.empty() || hits.back() != voxel)) {
+        hits.push_back(voxel);
+      }
+    }
+  }
+
+  std::sort(hits.begin(), hits.end());
+  hits.erase(std::unique(hits.begin(), hits.end()), hits.end());
+  for (auto* voxel : hits) {
+    countUp(voxel->hits);
   }
 }
 
@@ -278,6 +318,11 @@ void ProjectiveIntegrator::updateVoxel(const MapConfig& map_config,
   // Update TSDF distance using weighted averaging fusion
   tsdf.distance = (tsdf.distance * prev_weight + meas.sdf * meas.weight) /
                   (prev_weight + meas.weight);
+
+  // the clipped distance still exceeds the voxel size, see the check of the map config
+  if (map_config.min_hits && meas.sdf > map_config.voxel_size) {
+    countUp(tsdf.passes);
+  }
 
   if (voxels.tracking) {
     // this condition should always trigger when the voxel has no integrated

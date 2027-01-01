@@ -56,6 +56,7 @@ add_executable(
   places/test_place_neighbors.cpp
   places/test_traversability.cpp
   places/test_region_growing_traversability_clustering.cpp
+  reconstruction/test_hit_check.cpp
   reconstruction/test_integration_masking.cpp
   reconstruction/test_marching_cubes.cpp
   reconstruction/test_mesh_integrator.cpp

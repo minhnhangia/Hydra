@@ -154,6 +154,15 @@ class ProjectiveIntegrator {
                    VolumetricMap& map) const;
 
   /**
+   * @brief Count a hit for every allocated voxel that holds a measured point, once per
+   * call. Points are used, not voxel centers: the ray through the center of a voxel in a
+   * distant floor meets that floor far from the voxel.
+   */
+  void countHits(const InputData& data,
+                 const cv::Mat& integration_mask,
+                 VolumetricMap& map) const;
+
+  /**
    * @brief Compute the data needed to update a TSDF voxel.
    * @param map_config Configuration containing truncation distance, voxel size,
    * and other map parameters.
